@@ -107,6 +107,10 @@ environment values at creation time so the superuser exists, then create app use
 superuser API). Never commit real values; `.env`, `.env.local`, `.deploy.env` and `.host-now/` are
 ignored.
 
+PocketBase stores everything in `/pb_data`. The hosted deployment attaches a persistent volume named
+`nthn-data` at `/pb_data`, so users and notes survive redeploys. `host-now` does not create app
+volumes itself; attach an equivalent volume if you recreate the site, or use the backups below.
+
 **Backups:** use **Export JSON** in the app for a portable copy of your notes. For a complete
 PocketBase backup (including users), copy `pb_data/` from the host or use **Settings → Backups** in
 the admin UI. Run your own backup before relying on any storage you have not tested.
