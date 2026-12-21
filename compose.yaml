@@ -1,0 +1,20 @@
+services:
+  pocketbase:
+    image: ghcr.io/muchobien/pocketbase:0.40.6
+    command: ["--migrationsDir=/pb_migrations"]
+    restart: unless-stopped
+    ports:
+      - "${PB_PORT:-8090}:8090"
+    environment:
+      PB_ADMIN_EMAIL: "${PB_ADMIN_EMAIL:-}"
+      PB_ADMIN_PASSWORD: "${PB_ADMIN_PASSWORD:-}"
+    volumes:
+      - ./pb_data:/pb_data
+      - ./pb_public:/pb_public
+      - ./pb_migrations:/pb_migrations
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

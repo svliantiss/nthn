@@ -1,0 +1,8 @@
+pb_data/
+.env
+.env.local
+.deploy.env
+.host-now/
+node_modules/
+.DS_Store
+*.log
