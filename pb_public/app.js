@@ -39,6 +39,7 @@ const dom = {
   exportBtn: $("export-btn"),
   signoutBtn: $("signout-btn"),
   editorRoot: $("editor-root"),
+  formatToolbar: $("format-toolbar"),
 };
 
 const escapeHtml = (value) =>
@@ -56,6 +57,397 @@ const PLUS_SVG =
 const X_SVG =
   '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
+const EYE_SVG =
+  '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2.8 12s3.3-6 9.2-6 9.2 6 9.2 6-3.3 6-9.2 6-9.2-6-9.2-6Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+
+const PENCIL_SVG =
+  '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m4 20 4.2-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20Zm9.8-12.8 3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+/* ------------------------------------------------------------------ */
+/* Markdown rendering                                                  */
+/* ------------------------------------------------------------------ */
+
+const MD_IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|avif|svg|bmp)$/i;
+const MD_VIDEO_EXT_RE = /\.(?:mp4|webm|mov|m4v|ogv)$/i;
+
+function normalizeMdUrl(raw, allowMailto = false) {
+  let value = String(raw ?? "").trim();
+  if (value.startsWith("<") && value.endsWith(">")) value = value.slice(1, -1).trim();
+  if (!value) return "";
+  if (value.startsWith("//")) value = `https:${value}`;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) {
+    try {
+      const url = new URL(value);
+      if (url.protocol === "http:" || url.protocol === "https:") return url.href;
+      if (allowMailto && url.protocol === "mailto:") return url.href;
+    } catch {
+      return "";
+    }
+    return "";
+  }
+  if (allowMailto && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return `mailto:${value}`;
+  if (/^(?:www\.)?[^\s/]+(?:\.[^\s/]+)+(?::\d+)?(?:[/?#]\S*)?$/i.test(value)) {
+    try {
+      return new URL(`https://${value}`).href;
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+function youtubeVideoId(url) {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.replace(/^www\./, "").toLowerCase();
+    if (host === "youtu.be") {
+      const id = parsed.pathname.split("/")[1] || "";
+      return /^[A-Za-z0-9_-]{6,}$/.test(id) ? id : "";
+    }
+    if (
+      host === "youtube.com" ||
+      host === "m.youtube.com" ||
+      host === "music.youtube.com" ||
+      host === "youtube-nocookie.com"
+    ) {
+      let id = "";
+      if (parsed.pathname === "/watch") id = parsed.searchParams.get("v") || "";
+      else {
+        const match = parsed.pathname.match(/^\/(?:shorts|embed|live)\/([^/?#]+)/);
+        if (match) id = match[1];
+      }
+      return /^[A-Za-z0-9_-]{6,}$/.test(id) ? id : "";
+    }
+  } catch {
+    /* fall through */
+  }
+  return "";
+}
+
+function vimeoVideoId(url) {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.replace(/^www\./, "").toLowerCase();
+    if (host !== "vimeo.com" && host !== "player.vimeo.com") return "";
+    const match = parsed.pathname.match(/\/(\d{5,})(?:\/|$)/);
+    return match ? match[1] : "";
+  } catch {
+    return "";
+  }
+}
+
+function mediaForUrl(raw) {
+  const url = normalizeMdUrl(raw);
+  if (!url) return null;
+  const youtube = youtubeVideoId(url);
+  if (youtube) return { type: "video-embed", provider: "youtube", id: youtube, url };
+  const vimeo = vimeoVideoId(url);
+  if (vimeo) return { type: "video-embed", provider: "vimeo", id: vimeo, url };
+  let pathname;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    return null;
+  }
+  if (MD_VIDEO_EXT_RE.test(pathname)) return { type: "video", url };
+  if (MD_IMAGE_EXT_RE.test(pathname)) return { type: "image", url, alt: "" };
+  return null;
+}
+
+function mediaBlockHtml(media) {
+  if (media.type === "image") {
+    return `<figure class="md-figure"><img class="md-image" src="${escapeHtml(media.url)}" alt="${escapeHtml(media.alt || "")}" loading="lazy" decoding="async" referrerpolicy="no-referrer"></figure>`;
+  }
+  if (media.type === "video") {
+    return `<div class="md-video"><video controls playsinline preload="metadata" src="${escapeHtml(media.url)}"></video></div>`;
+  }
+  if (media.type === "video-embed" && media.provider === "youtube") {
+    const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(media.id)}`;
+    return `<div class="md-embed"><iframe src="${escapeHtml(src)}" title="YouTube video" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
+  }
+  if (media.type === "video-embed" && media.provider === "vimeo") {
+    const src = `https://player.vimeo.com/video/${encodeURIComponent(media.id)}`;
+    return `<div class="md-embed"><iframe src="${escapeHtml(src)}" title="Vimeo video" loading="lazy" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe></div>`;
+  }
+  return "";
+}
+
+function standaloneMedia(line) {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  const image = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+["'][^"']*["'])?\)$/.exec(trimmed);
+  if (image) {
+    const url = normalizeMdUrl(image[2]);
+    return url ? { type: "image", url, alt: image[1] } : { type: "text", text: image[1] || "Image" };
+  }
+  if (/\s/.test(trimmed)) return null;
+  return mediaForUrl(trimmed);
+}
+
+function trimUrlPunctuation(url) {
+  let end = url.length;
+  while (end > 1) {
+    const char = url[end - 1];
+    if (/[.,;:!?'"”’]/.test(char)) {
+      end -= 1;
+      continue;
+    }
+    if (char === ")" || char === "]") {
+      const opens = (url.slice(0, end).match(char === ")" ? /\(/g : /\[/g) || []).length;
+      const closes = (url.slice(0, end).match(char === ")" ? /\)/g : /\]/g) || []).length;
+      if (closes > opens) {
+        end -= 1;
+        continue;
+      }
+    }
+    break;
+  }
+  return url.slice(0, end);
+}
+
+function renderInlineMarkdown(source, { allowLinks = true, allowMedia = true } = {}) {
+  const text = String(source ?? "");
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const char = text[i];
+    const rest = text.slice(i);
+
+    if (char === "`") {
+      const code = /^`([^`\n]+)`/.exec(rest);
+      if (code) {
+        out += `<code>${escapeHtml(code[1])}</code>`;
+        i += code[0].length;
+        continue;
+      }
+    }
+
+    if (char === "!" && text[i + 1] === "[") {
+      const image = /^!\[([^\]\n]*)\]\(([^)\s]+)(?:\s+["'][^"'\n]*["'])?\)/.exec(rest);
+      if (image) {
+        const url = normalizeMdUrl(image[2]);
+        if (allowMedia && url) {
+          out += `<img class="md-image" src="${escapeHtml(url)}" alt="${escapeHtml(image[1])}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
+        } else {
+          out += escapeHtml(image[1] || "Image");
+        }
+        i += image[0].length;
+        continue;
+      }
+    }
+
+    if (char === "[") {
+      const link = /^\[([^\]\n]+)\]\(([^)\s]+)(?:\s+["'][^"'\n]*["'])?\)/.exec(rest);
+      if (link) {
+        const label = renderInlineMarkdown(link[1], { allowLinks: false, allowMedia: false });
+        const url = normalizeMdUrl(link[2], true);
+        if (allowLinks && url) {
+          out += `<a class="md-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+        } else {
+          out += label;
+        }
+        i += link[0].length;
+        continue;
+      }
+    }
+
+    if (char === "*" || char === "_") {
+      const previousIsWord = i > 0 && /[A-Za-z0-9_]/.test(text[i - 1]);
+      const boldMarker = rest.startsWith("**") ? "**" : rest.startsWith("__") ? "__" : "";
+      if (boldMarker && (boldMarker === "**" || !previousIsWord)) {
+        const pattern = boldMarker === "**" ? /^\*\*(?=\S)([\s\S]*?\S)\*\*/ : /^__(?=\S)([\s\S]*?\S)__(?![A-Za-z0-9_])/;
+        const bold = pattern.exec(rest);
+        if (bold) {
+          out += `<strong>${renderInlineMarkdown(bold[1], { allowLinks, allowMedia })}</strong>`;
+          i += bold[0].length;
+          continue;
+        }
+      }
+      if (char === "_" ? !previousIsWord : true) {
+        const pattern = char === "*" ? /^\*(?=\S)([^*\n]*?\S)\*(?!\*)/ : /^_(?=\S)([^_\n]*?\S)_(?![A-Za-z0-9_])/;
+        const italic = pattern.exec(rest);
+        if (italic) {
+          out += `<em>${renderInlineMarkdown(italic[1], { allowLinks, allowMedia })}</em>`;
+          i += italic[0].length;
+          continue;
+        }
+      }
+    }
+
+    if (char === "~" && rest.startsWith("~~")) {
+      const strike = /^~~(?=\S)([\s\S]*?\S)~~/.exec(rest);
+      if (strike) {
+        out += `<del>${renderInlineMarkdown(strike[1], { allowLinks, allowMedia })}</del>`;
+        i += strike[0].length;
+        continue;
+      }
+    }
+
+    if ((char === "h" || char === "H") && /^https?:\/\//i.test(rest) && (i === 0 || /[\s([{]/.test(text[i - 1]))) {
+      const bare = /^https?:\/\/[^\s<>]+/i.exec(rest);
+      if (bare) {
+        const urlText = trimUrlPunctuation(bare[0]);
+        const url = normalizeMdUrl(urlText);
+        if (allowLinks && url) {
+          out += `<a class="md-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(urlText)}</a>`;
+        } else {
+          out += escapeHtml(urlText);
+        }
+        i += urlText.length;
+        continue;
+      }
+    }
+
+    out += escapeHtml(char);
+    i += 1;
+  }
+  return out;
+}
+
+function isMarkdownBlockStart(line) {
+  const trimmed = line.trimStart();
+  if (!trimmed) return false;
+  if (/^(```|~~~)/.test(trimmed)) return true;
+  if (/^#{1,6}\s+/.test(trimmed)) return true;
+  if (/^([-*_])(?:\s*\1){2,}\s*$/.test(trimmed.trim())) return true;
+  if (/^[-*+]\s+/.test(trimmed)) return true;
+  if (/^\d+[.)]\s+/.test(trimmed)) return true;
+  if (/^>\s?/.test(trimmed)) return true;
+  return !!standaloneMedia(line);
+}
+
+function renderMarkdown(source) {
+  const text = String(source ?? "").replace(/\r\n?/g, "\n");
+  const lines = text.split("\n");
+  const out = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i += 1;
+      continue;
+    }
+
+    const fence = /^\s{0,3}(```|~~~)/.exec(line);
+    if (fence) {
+      const marker = fence[1];
+      const closing = new RegExp(`^\\s{0,3}${marker}\\s*$`);
+      const code = [];
+      i += 1;
+      while (i < lines.length && !closing.test(lines[i])) {
+        code.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      out.push(`<pre class="md-code-block"><code>${escapeHtml(code.join("\n"))}</code></pre>`);
+      continue;
+    }
+
+    const heading = /^\s{0,3}(#{1,6})\s+(.*\S)\s*#*\s*$/.exec(line);
+    if (heading) {
+      const level = heading[1].length;
+      out.push(`<h${level}>${renderInlineMarkdown(heading[2])}</h${level}>`);
+      i += 1;
+      continue;
+    }
+
+    if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+      out.push("<hr>");
+      i += 1;
+      continue;
+    }
+
+    const media = standaloneMedia(line);
+    if (media) {
+      if (media.type === "text") out.push(`<p>${escapeHtml(media.text)}</p>`);
+      else out.push(mediaBlockHtml(media));
+      i += 1;
+      continue;
+    }
+
+    if (/^\s{0,3}[-*+]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s{0,3}[-*+]\s+/.test(lines[i])) {
+        items.push(`<li>${renderInlineMarkdown(lines[i].replace(/^\s{0,3}[-*+]\s+/, ""))}</li>`);
+        i += 1;
+      }
+      out.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+
+    if (/^\s{0,3}\d+[.)]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s{0,3}\d+[.)]\s+/.test(lines[i])) {
+        items.push(`<li>${renderInlineMarkdown(lines[i].replace(/^\s{0,3}\d+[.)]\s+/, ""))}</li>`);
+        i += 1;
+      }
+      out.push(`<ol>${items.join("")}</ol>`);
+      continue;
+    }
+
+    if (/^\s{0,3}>\s?/.test(line)) {
+      const parts = [];
+      while (i < lines.length && /^\s{0,3}>\s?/.test(lines[i])) {
+        parts.push(renderInlineMarkdown(lines[i].replace(/^\s{0,3}>\s?/, "")));
+        i += 1;
+      }
+      out.push(`<blockquote>${parts.join("<br>")}</blockquote>`);
+      continue;
+    }
+
+    const paragraph = [];
+    while (i < lines.length && lines[i].trim() && !isMarkdownBlockStart(lines[i])) {
+      paragraph.push(renderInlineMarkdown(lines[i]));
+      i += 1;
+    }
+    if (paragraph.length) out.push(`<p>${paragraph.join("<br>")}</p>`);
+    else {
+      out.push(`<p>${renderInlineMarkdown(line)}</p>`);
+      i += 1;
+    }
+  }
+
+  return out.join("");
+}
+
+function renderCardPreview(source) {
+  const lines = String(source ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let inFence = false;
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (/^(```|~~~)/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (!trimmed) {
+      out.push("");
+      continue;
+    }
+    if (inFence) {
+      out.push(escapeHtml(raw));
+      continue;
+    }
+    if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(raw)) continue;
+    const media = standaloneMedia(raw);
+    if (media) {
+      if (media.type === "image" || media.type === "text") out.push(escapeHtml(media.alt || media.text || "Image"));
+      else if (media.type === "video" || media.type === "video-embed") out.push("Video");
+      continue;
+    }
+    const cleaned = trimmed
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^>\s?/, "")
+      .replace(/^[-*+]\s+/, "• ")
+      .replace(/^\d+[.)]\s+/, "");
+    out.push(renderInlineMarkdown(cleaned, { allowLinks: false, allowMedia: false }));
+  }
+  while (out.length && out[0] === "") out.shift();
+  while (out.length && out[out.length - 1] === "") out.pop();
+  return out.join("<br>");
+}
+
 /* ------------------------------------------------------------------ */
 /* State                                                               */
 /* ------------------------------------------------------------------ */
@@ -66,6 +458,9 @@ let sessionSeq = 0;
 let editor = null; // { id, isNew, draft, seenStamp }
 let draftTimer = null;
 let authTask = Promise.resolve();
+let formatSelection = null; // { start, end } captured while the format toolbar is shown
+let formatRaf = 0;
+let formatSelecting = false;
 
 let idbWriteChain = Promise.resolve();
 
@@ -310,7 +705,8 @@ function renderView() {
 function renderNoteCard(note) {
   const untitled = note.title.trim() === "";
   const title = untitled ? "Untitled" : escapeHtml(note.title);
-  const preview = note.body.trim() ? `<span class="note-preview">${escapeHtml(note.body)}</span>` : "";
+  const previewHtml = renderCardPreview(note.body);
+  const preview = previewHtml ? `<span class="note-preview">${previewHtml}</span>` : "";
   return `<button class="note-card" type="button" data-action="open" data-id="${escapeHtml(note.id)}">
     <span class="note-title${untitled ? " is-untitled" : ""}">${title}</span>
     ${preview}
@@ -582,12 +978,21 @@ function editorTaskHtml(draft) {
 
 function renderEditor({ focus = null } = {}) {
   if (!editor) return;
+  hideFormatToolbar();
   const draft = editor.draft;
+  const isPreview = editor.mode === "preview";
   const tabButtons = TABS.map(
     (tab) =>
       `<button class="editor-tab" type="button" data-editor-tab="${tab}" aria-pressed="${draft.tab === tab}">${TAB_LABELS[tab]}</button>`,
   ).join("");
   const bodyPlaceholder = draft.tab === "tasks" ? "Add context (optional)…" : "Start writing…";
+  const bodyHtml = isPreview
+    ? `<div class="editor-preview markdown-body" id="editor-preview">${
+        draft.body.trim()
+          ? renderMarkdown(draft.body)
+          : '<p class="editor-preview-empty">Nothing to preview yet.</p>'
+      }</div>`
+    : `<textarea class="editor-body" id="editor-body" placeholder="${bodyPlaceholder}" aria-label="Body" spellcheck="true">${escapeHtml(draft.body)}</textarea>`;
 
   dom.editorRoot.innerHTML = `<div class="editor${draft.tab === "tasks" ? " task-mode" : ""}" role="dialog" aria-modal="true" aria-label="Edit ${editorKind(draft).toLowerCase()}">
     <div class="editor-inner">
@@ -596,14 +1001,24 @@ function renderEditor({ focus = null } = {}) {
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
         <span class="editor-kind">${editorKind(draft)}</span>
-        <button class="icon-btn editor-delete" type="button" id="editor-delete" aria-label="Delete ${editorKind(draft).toLowerCase()}">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 7h14M10 7V5.5A1.5 1.5 0 0 1 11.5 4h1A1.5 1.5 0 0 1 14 5.5V7m-7 0 .8 11.1A1.5 1.5 0 0 0 9.3 19.5h5.4a1.5 1.5 0 0 0 1.5-1.4L17 7M10 10.5v5M14 10.5v5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
+        <div class="editor-actions">
+          <button class="icon-btn editor-mode" type="button" id="editor-mode" aria-label="${isPreview ? "Edit" : "Preview"}" title="${isPreview ? "Edit" : "Preview"}">
+            ${isPreview ? PENCIL_SVG : EYE_SVG}
+          </button>
+          <button class="icon-btn editor-delete" type="button" id="editor-delete" aria-label="Delete ${editorKind(draft).toLowerCase()}">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 7h14M10 7V5.5A1.5 1.5 0 0 1 11.5 4h1A1.5 1.5 0 0 1 14 5.5V7m-7 0 .8 11.1A1.5 1.5 0 0 0 9.3 19.5h5.4a1.5 1.5 0 0 0 1.5-1.4L17 7M10 10.5v5M14 10.5v5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
       </div>
       <input class="editor-title" id="editor-title" type="text" value="${escapeHtml(draft.title)}" placeholder="Title" aria-label="Title" autocomplete="off" enterkeyhint="done" />
       <div class="editor-tabs" role="group" aria-label="Note type">${tabButtons}</div>
-      <textarea class="editor-body" id="editor-body" placeholder="${bodyPlaceholder}" aria-label="Body" spellcheck="true">${escapeHtml(draft.body)}</textarea>
+      ${bodyHtml}
       ${editorTaskHtml(draft)}
+      ${
+        isPreview
+          ? ""
+          : '<p class="editor-hint">Markdown · <code>![alt](image-url)</code> for images · a YouTube, Vimeo or video URL on its own line embeds.</p>'
+      }
     </div>
   </div>`;
 
@@ -623,7 +1038,10 @@ function renderEditor({ focus = null } = {}) {
             : null;
   if (target) {
     target.focus({ preventScroll: true });
-    if (typeof target.setSelectionRange === "function" && target.tagName === "INPUT" && target.type === "text") {
+    if (
+      typeof target.setSelectionRange === "function" &&
+      (target.id === "editor-body" || (target.tagName === "INPUT" && target.type === "text"))
+    ) {
       const end = target.value.length;
       try {
         target.setSelectionRange(end, end);
@@ -641,12 +1059,211 @@ function autoGrowBody() {
   element.style.height = `${element.scrollHeight}px`;
 }
 
+function hideFormatToolbar() {
+  if (dom.formatToolbar) {
+    dom.formatToolbar.hidden = true;
+    dom.formatToolbar.style.visibility = "";
+  }
+  formatSelection = null;
+}
+
+function scheduleFormatToolbar() {
+  if (formatRaf) cancelAnimationFrame(formatRaf);
+  formatRaf = requestAnimationFrame(() => {
+    formatRaf = 0;
+    updateFormatToolbar();
+  });
+}
+
+function selectionClientRects(textarea) {
+  const start = textarea.selectionStart;
+  const end = textarea.selectionEnd;
+  if (start == null || end == null || start === end) return null;
+  const rect = textarea.getBoundingClientRect();
+  if (!rect.width) return null;
+  const style = getComputedStyle(textarea);
+  const mirror = document.createElement("div");
+  const props = [
+    "fontFamily",
+    "fontSize",
+    "fontWeight",
+    "fontStyle",
+    "fontVariant",
+    "fontKerning",
+    "letterSpacing",
+    "lineHeight",
+    "textAlign",
+    "textIndent",
+    "textTransform",
+    "paddingTop",
+    "paddingRight",
+    "paddingBottom",
+    "paddingLeft",
+    "borderTopWidth",
+    "borderRightWidth",
+    "borderBottomWidth",
+    "borderLeftWidth",
+    "boxSizing",
+  ];
+  for (const prop of props) mirror.style[prop] = style[prop];
+  mirror.style.position = "fixed";
+  mirror.style.left = `${rect.left}px`;
+  mirror.style.top = `${rect.top - textarea.scrollTop}px`;
+  mirror.style.width = `${rect.width}px`;
+  mirror.style.height = "auto";
+  mirror.style.margin = "0";
+  mirror.style.borderStyle = "solid";
+  mirror.style.borderColor = "transparent";
+  mirror.style.background = "transparent";
+  mirror.style.visibility = "hidden";
+  mirror.style.pointerEvents = "none";
+  mirror.style.whiteSpace = "pre-wrap";
+  mirror.style.overflowWrap = "break-word";
+  mirror.style.wordBreak = "break-word";
+  mirror.appendChild(document.createTextNode(textarea.value.slice(0, start)));
+  const marker = document.createElement("span");
+  marker.textContent = textarea.value.slice(start, end);
+  mirror.appendChild(marker);
+  document.body.appendChild(mirror);
+  let rects;
+  try {
+    rects = Array.from(marker.getClientRects());
+  } finally {
+    mirror.remove();
+  }
+  if (!rects.length) return null;
+  return { first: rects[0], last: rects[rects.length - 1] };
+}
+
+function updateFormatToolbar() {
+  const toolbar = dom.formatToolbar;
+  if (!toolbar) return;
+  if (formatSelecting) {
+    if (!toolbar.hidden) hideFormatToolbar();
+    return;
+  }
+  const body = $("editor-body");
+  if (!editor || editor.mode === "preview" || !body) {
+    hideFormatToolbar();
+    return;
+  }
+  if (document.activeElement && toolbar.contains(document.activeElement)) return;
+  if (document.activeElement !== body) {
+    hideFormatToolbar();
+    return;
+  }
+  const start = body.selectionStart;
+  const end = body.selectionEnd;
+  if (start == null || end == null || start === end) {
+    hideFormatToolbar();
+    return;
+  }
+  const selection = selectionClientRects(body);
+  if (!selection) {
+    hideFormatToolbar();
+    return;
+  }
+  formatSelection = { start, end };
+  toolbar.hidden = false;
+  toolbar.style.visibility = "hidden";
+  const toolbarWidth = toolbar.offsetWidth;
+  const toolbarHeight = toolbar.offsetHeight;
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  let left = selection.first.left + selection.first.width / 2 - toolbarWidth / 2;
+  left = Math.max(8, Math.min(viewportWidth - toolbarWidth - 8, left));
+  let top = selection.first.top - toolbarHeight - 10;
+  if (top < 8) top = selection.last.bottom + 10;
+  top = Math.max(8, Math.min(viewportHeight - toolbarHeight - 8, top));
+  toolbar.style.left = `${Math.round(left)}px`;
+  toolbar.style.top = `${Math.round(top)}px`;
+  toolbar.style.visibility = "visible";
+}
+
+function isWrappedByMarker(value, start, end, marker) {
+  if (start < marker.length || end + marker.length > value.length) return false;
+  if (value.slice(start - marker.length, start) !== marker) return false;
+  if (value.slice(end, end + marker.length) !== marker) return false;
+  const unit = marker[0];
+  if (unit === "*" || unit === "_" || unit === "~" || unit === "`") {
+    if (value[start - marker.length - 1] === unit) return false;
+    if (value[end + marker.length] === unit) return false;
+  }
+  return true;
+}
+
+function applyFormat(kind) {
+  if (!editor) return;
+  const body = $("editor-body");
+  if (!body || editor.mode === "preview") return;
+  const value = body.value;
+  let start = body.selectionStart;
+  let end = body.selectionEnd;
+  if ((start == null || end == null || start === end) && formatSelection) {
+    start = formatSelection.start;
+    end = formatSelection.end;
+  }
+  if (start == null || end == null || start === end) return;
+  start = Math.max(0, Math.min(start, value.length));
+  end = Math.max(start, Math.min(end, value.length));
+  if (start === end) return;
+  const selected = value.slice(start, end);
+
+  if (kind === "link") {
+    const replacement = `[${selected}](https://)`;
+    body.value = value.slice(0, start) + replacement + value.slice(end);
+    const urlStart = start + selected.length + 3;
+    const urlEnd = urlStart + "https://".length;
+    body.focus({ preventScroll: true });
+    body.setSelectionRange(urlStart, urlEnd);
+    body.dispatchEvent(new Event("input", { bubbles: true }));
+    scheduleFormatToolbar();
+    return;
+  }
+
+  const markers = { bold: "**", italic: "*", strike: "~~", code: "`" };
+  const marker = markers[kind];
+  if (!marker) return;
+
+  let lead = 0;
+  while (lead < selected.length && /\s/.test(selected[lead])) lead += 1;
+  let trail = 0;
+  while (trail < selected.length - lead && /\s/.test(selected[selected.length - 1 - trail])) trail += 1;
+  const core = selected.slice(lead, selected.length - trail);
+  if (!core) return;
+  const coreStart = start + lead;
+  const coreEnd = end - trail;
+
+  let nextValue;
+  let nextStart;
+  let nextEnd;
+  if (core.length > marker.length * 2 && core.startsWith(marker) && core.endsWith(marker)) {
+    const inner = core.slice(marker.length, -marker.length);
+    nextValue = value.slice(0, coreStart) + inner + value.slice(coreEnd);
+    nextStart = coreStart;
+    nextEnd = coreStart + inner.length;
+  } else if (isWrappedByMarker(value, coreStart, coreEnd, marker)) {
+    nextValue = value.slice(0, coreStart - marker.length) + core + value.slice(coreEnd + marker.length);
+    nextStart = coreStart - marker.length;
+    nextEnd = coreEnd - marker.length;
+  } else {
+    nextValue = value.slice(0, coreStart) + marker + core + marker + value.slice(coreEnd);
+    nextStart = coreStart + marker.length;
+    nextEnd = coreEnd + marker.length;
+  }
+  body.value = nextValue;
+  body.focus({ preventScroll: true });
+  body.setSelectionRange(nextStart, nextEnd);
+  body.dispatchEvent(new Event("input", { bubbles: true }));
+  scheduleFormatToolbar();
+}
+
 function openEditor(id, { isNew = false } = {}) {
   const note = session?.notes.get(id);
   if (!note) return;
   clearTimeout(draftTimer);
   draftTimer = null;
-  editor = { id, isNew, draft: draftFromNote(note), seenStamp: note.client_updated };
+  editor = { id, isNew, mode: "write", draft: draftFromNote(note), seenStamp: note.client_updated };
   renderEditor({ focus: isNew ? "title" : null });
 }
 
@@ -711,6 +1328,7 @@ function closeEditorDom() {
   clearTimeout(draftTimer);
   draftTimer = null;
   editor = null;
+  hideFormatToolbar();
   dom.editorRoot.innerHTML = "";
   document.body.classList.remove("editor-open");
 }
@@ -738,6 +1356,14 @@ function deleteFromEditor() {
   const kind = editorKind(editor.draft).toLowerCase();
   if (!window.confirm(`Delete this ${kind}? This can't be undone.`)) return;
   deleteNote(editor.id);
+}
+
+function toggleEditorMode() {
+  if (!editor) return;
+  syncDraftFromInputs();
+  editor.mode = editor.mode === "preview" ? "write" : "preview";
+  hideFormatToolbar();
+  renderEditor({ focus: editor.mode === "write" ? "body" : null });
 }
 
 function switchEditorTab(tab) {
@@ -1474,6 +2100,10 @@ function bindEvents() {
       closeEditor();
       return;
     }
+    if (event.target.closest("#editor-mode")) {
+      toggleEditorMode();
+      return;
+    }
     if (event.target.closest("#editor-delete")) {
       deleteFromEditor();
       return;
@@ -1524,6 +2154,7 @@ function bindEvents() {
     } else if (target.id === "editor-body") {
       editor.draft.body = target.value;
       autoGrowBody();
+      scheduleFormatToolbar();
       scheduleDraftSave();
     } else if (target.classList.contains("edit-item-input")) {
       const index = Number(target.dataset.index);
@@ -1534,11 +2165,88 @@ function bindEvents() {
 
   dom.editorRoot.addEventListener("keydown", (event) => {
     if (!editor) return;
+    if (
+      event.target.id === "editor-body" &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
+      const key = event.key.toLowerCase();
+      if (key === "b" || key === "i" || key === "k") {
+        event.preventDefault();
+        applyFormat(key === "b" ? "bold" : key === "i" ? "italic" : "link");
+        return;
+      }
+    }
     if (event.key === "Enter" && event.target.id === "editor-title") {
       event.preventDefault();
       event.target.blur();
     }
   });
+
+  for (const eventName of ["select", "mouseup", "touchend", "keyup", "focusin"]) {
+    dom.editorRoot.addEventListener(eventName, scheduleFormatToolbar, true);
+  }
+
+  dom.editorRoot.addEventListener("focusout", (event) => {
+    if (event.target?.id !== "editor-body") return;
+    setTimeout(() => {
+      if (dom.formatToolbar?.contains(document.activeElement)) return;
+      hideFormatToolbar();
+    }, 0);
+  });
+
+  if (dom.formatToolbar) {
+    dom.formatToolbar.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("[data-format]")) event.preventDefault();
+    });
+    dom.formatToolbar.addEventListener("mousedown", (event) => {
+      if (event.target.closest("[data-format]")) event.preventDefault();
+    });
+    dom.formatToolbar.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-format]");
+      if (!button) return;
+      applyFormat(button.dataset.format);
+    });
+    dom.formatToolbar.addEventListener("focusout", () => {
+      setTimeout(() => {
+        if (dom.formatToolbar.contains(document.activeElement)) return;
+        hideFormatToolbar();
+      }, 0);
+    });
+  }
+
+  document.addEventListener("selectionchange", scheduleFormatToolbar);
+
+  const beginPointerSelection = (event) => {
+    if (!event.target?.closest?.("#editor-body")) return;
+    formatSelecting = true;
+    hideFormatToolbar();
+  };
+  const endPointerSelection = () => {
+    if (!formatSelecting) return;
+    formatSelecting = false;
+    scheduleFormatToolbar();
+  };
+  window.addEventListener("pointerdown", beginPointerSelection, true);
+  window.addEventListener("pointerup", endPointerSelection, true);
+  window.addEventListener("pointercancel", endPointerSelection, true);
+  window.addEventListener("mousedown", beginPointerSelection, true);
+  window.addEventListener("mouseup", endPointerSelection, true);
+  window.addEventListener("touchstart", beginPointerSelection, { capture: true, passive: true });
+  window.addEventListener("touchend", endPointerSelection, { capture: true, passive: true });
+  window.addEventListener("touchcancel", endPointerSelection, { capture: true, passive: true });
+
+  window.addEventListener("resize", () => {
+    if (dom.formatToolbar && !dom.formatToolbar.hidden) scheduleFormatToolbar();
+  });
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (dom.formatToolbar && !dom.formatToolbar.hidden) hideFormatToolbar();
+    },
+    true,
+  );
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;

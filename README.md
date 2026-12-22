@@ -16,11 +16,34 @@ It works as a website, an iOS Home Screen app, a macOS Safari "Add to Dock" app,
 - **Tasks** live in their own tab, not a separate page. A task is either a single checkbox row or a
   checklist with a progress ring; tapping the ring collapses or expands the checklist.
 - Tap the **+** button to add a note or task. Edits save as you type. The trash button deletes.
+- **Markdown formatting and links** in note bodies and task context. Select text in the editor to
+  show a compact formatting toolbar (bold, italic, strikethrough, inline code, link).
+- **Images and video embeds** in the rendered note preview: Markdown images, YouTube and Vimeo
+  links, and direct video URLs. The eye button toggles between Markdown source and the preview.
 - **Search** filters titles, bodies and checklist items across the current tab.
 - Dark, monochrome, system-font UI. No web fonts or third-party CDN requests.
 - **Export JSON** in the footer downloads all notes currently on the device (works offline).
 - Local cache and offline queue in IndexedDB, sync to PocketBase when online, and realtime updates
   between open devices.
+
+### Formatting
+
+Note bodies and task context are stored as plain text and rendered as Markdown; existing plain notes
+keep working unchanged. Titles and checklist item labels stay plain text.
+
+- Inline: `**bold**`, `*italic*`, `~~strikethrough~~`, `` `inline code` ``,
+  `[label](https://example.com)` and bare `https://…` links.
+- Blocks: `#` headings, `-` or `1.` lists, `>` quotes, horizontal rules and fenced code blocks.
+- Images: `![alt](https://example.com/image.png)` on its own line, or an image URL ending in a common
+  image extension (`.png`, `.jpg`, `.gif`, `.webp`, `.avif`, `.svg`, `.bmp`) on its own line.
+- Video: a YouTube or Vimeo URL on its own line, or a direct `.mp4`, `.webm`, `.mov`, `.m4v` or
+  `.ogv` URL.
+- Selecting text in the editor opens the mini toolbar; `Cmd/Ctrl+B`, `I` and `K` also work. The eye
+  button in the editor switches to the rendered preview and back, and the source text is kept as-is.
+- Raw HTML is never rendered. Links allow only `http(s):` and `mailto:` URLs; images and video
+  embeds allow only `http(s):` URLs.
+- Images and embedded players load from their external hosts while the device is online. The offline
+  cache stores the app shell and note text, not third-party media.
 
 ### Offline and sync
 
