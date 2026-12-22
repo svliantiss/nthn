@@ -11,19 +11,23 @@ It works as a website, an iOS Home Screen app, a macOS Safari "Add to Dock" app,
 
 ## What it does
 
-- **Personal** and **Work** notes, shown as a card grid or a compact list. The icon toggle in the
-  header switches layouts; the selected icon sits on a white circle.
-- **Tasks** live in their own tab, not a separate page. A task is either a single checkbox row or a
-  checklist with a progress ring; tapping the ring collapses or expands the checklist. Checklist
-  items are bare circles with open text fields; checked items dim and gain a strikethrough.
+- **Notes** and **Tasks** are the two home views. Notes sit in a card grid or a compact list; the
+  icon toggle in the header switches layouts.
+- **Tags** are yours to define. Add `#tags` in the editor; filter Notes and Tasks by tapping a tag
+  on home. Cards show the title, description, and tags.
+- **Description** is a separate short field in the editor and appears on the home card instead of
+  the body.
+- **Tasks** live in their own view. A task is either a single checkbox row or a checklist with a
+  progress ring; tapping the ring collapses or expands the checklist. Checklist items are bare
+  circles with open text fields; checked items dim and gain a strikethrough.
 - Tap the **+** button to add a note or task. Edits save as you type. The trash button deletes.
-- **Markdown formatting and links** in note bodies and task context. Select text in the editor to
-  show a compact formatting toolbar (bold, italic, strikethrough, inline code, link).
-- **Editor toolbar** floats above the keyboard while writing with the Markdown formatting buttons;
-  in Tasks it becomes a one-tap **Add item** checklist button.
-- **Images and video embeds** in the rendered note preview: Markdown images, YouTube and Vimeo
-  links, and direct video URLs. The eye button toggles between Markdown source and the preview.
-- **Search** opens in the header and filters titles, bodies and checklist items across the current tab.
+- **Rich writing** in note bodies and task context. Formatting shortcuts work while typing, and the
+  bottom toolbar formats a selection or the next typed text. The eye button switches the body to a
+  read-only Markdown view.
+- **Editor toolbar** floats above the keyboard only while a text field is focused; in Tasks it
+  also offers a one-tap **Add item** checklist button. There are no in-page Add item buttons.
+- **Search** opens in the header and filters titles, descriptions, tags, bodies and checklist items
+  across the current view.
 - Dark, monochrome, system-font UI. No web fonts or third-party CDN requests.
 - **Account menu** in the header: **Settings** (signed-in email and note layout), **Export JSON**
   (downloads all notes currently on the device; works offline), and **Sign out**.
@@ -32,18 +36,17 @@ It works as a website, an iOS Home Screen app, a macOS Safari "Add to Dock" app,
 
 ### Formatting
 
-Note bodies and task context are stored as plain text and rendered as Markdown; existing plain notes
-keep working unchanged. Titles and checklist item labels stay plain text.
+Note bodies and task context are rich text stored as HTML. Older Markdown notes are converted to
+rich text when opened. Titles, descriptions and checklist item labels stay plain text.
 
-- Inline: `**bold**`, `*italic*`, `~~strikethrough~~`, `` `inline code` ``,
-  `[label](https://example.com)` and bare `https://…` links.
-- Blocks: `#` headings, `-` or `1.` lists, `>` quotes, horizontal rules and fenced code blocks.
-- Images: `![alt](https://example.com/image.png)` on its own line, or an image URL ending in a common
-  image extension (`.png`, `.jpg`, `.gif`, `.webp`, `.avif`, `.svg`, `.bmp`) on its own line.
-- Video: a YouTube or Vimeo URL on its own line, or a direct `.mp4`, `.webm`, `.mov`, `.m4v` or
-  `.ogv` URL.
-- Selecting text in the editor opens the mini toolbar; `Cmd/Ctrl+B`, `I` and `K` also work. The eye
-  button in the editor switches to the rendered preview and back, and the source text is kept as-is.
+- Type `#`, `##` or `###` then space for headings, `-`, `*` or `1.` then space for lists, `[]` or
+  `[ ]` then space for a checklist, and `>` then space for a quote.
+- Inline shortcuts convert when you press space after `**bold**`, `*italic*`, `~~strikethrough~~`,
+  `` `code` `` and `[label](https://example.com)`.
+- The bottom toolbar formats the current selection or toggles formatting for the next typed text;
+  `Cmd/Ctrl+B`, `I` and `K` work too. The eye button shows raw Markdown for the body (read-only).
+- Existing Markdown images, YouTube/Vimeo embeds and direct video links are preserved and rendered
+  inline when converted.
 - Raw HTML is never rendered. Links allow only `http(s):` and `mailto:` URLs; images and video
   embeds allow only `http(s):` URLs.
 - Images and embedded players load from their external hosts while the device is online. The offline
@@ -103,9 +106,12 @@ automatically on startup.
 | --- | --- | --- |
 | `id` | text, primary key | 15 lowercase letters/digits; generated by the client |
 | `owner` | relation → `users` | required, one owner, deleted with the user |
-| `tab` | select | `personal`, `work` or `tasks` |
+| `tab` | select | `notes` or `tasks`; old `personal`/`work` notes migrate to `notes` |
 | `title` | text | optional |
-| `body` | text | optional |
+| `description` | text | optional short description shown on home cards |
+| `tags` | json | optional array of user-defined tag names (without `#`) |
+| `body` | text | optional rich HTML; older records hold Markdown |
+| `body_format` | text | `html` after the rich editor saves; empty/Markdown for older records |
 | `items` | json | optional checklist: `[{ "text": "...", "done": false }]` |
 | `done` | bool | single-task completion; false when `items` is non-empty |
 | `client_updated` | number (integer) | client timestamp in ms; largest value wins on conflict |

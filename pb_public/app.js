@@ -8,8 +8,8 @@ import { get, set } from "./vendor/idb-keyval.js";
 const pb = new PocketBase("");
 pb.autoCancellation(false);
 
-const TABS = ["personal", "work", "tasks"];
-const TAB_LABELS = { personal: "Personal", work: "Work", tasks: "Tasks" };
+const TABS = ["notes", "tasks"];
+const TAB_LABELS = { notes: "Notes", tasks: "Tasks" };
 const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const PREFS_KEY = "notes.prefs.v1";
 const DRAFT_DELAY = 90;
@@ -38,13 +38,13 @@ const dom = {
   accountMenu: $("account-menu"),
   accountEmail: $("account-email"),
   tabs: Array.from(document.querySelectorAll(".tab")),
+  tagFilters: $("tag-filters"),
   view: $("view"),
   fab: $("fab"),
   settingsBtn: $("settings-btn"),
   exportBtn: $("export-btn"),
   signoutBtn: $("signout-btn"),
   editorRoot: $("editor-root"),
-  formatToolbar: $("format-toolbar"),
   settingsRoot: $("settings-root"),
   settingsClose: $("settings-close"),
   settingsEmail: $("settings-email"),
@@ -54,6 +54,32 @@ const dom = {
 const escapeHtml = (value) =>
   String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 
+function normalizeTag(raw) {
+  return String(raw ?? "")
+    .trim()
+    .replace(/^#+/, "")
+    .replace(/[^\p{L}\p{N}_-]+/gu, "")
+    .toLowerCase()
+    .slice(0, 32);
+}
+
+function normalizeTags(value) {
+  const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[\s,]+/) : [];
+  const seen = new Set();
+  const tags = [];
+  for (const raw of list) {
+    const tag = normalizeTag(raw);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    tags.push(tag);
+  }
+  return tags;
+}
+
+function tagsInputText(tags) {
+  return (tags || []).join(" ");
+}
+
 const CHECK_SVG =
   '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="m6 12.5 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -62,9 +88,6 @@ const CHECK_SVG_SMALL =
 
 const CHECKLIST_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="6" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="6" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M11.5 7h7.5M11.5 17h7.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
-
-const PLUS_SVG =
-  '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
 const X_SVG =
   '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
@@ -423,41 +446,333 @@ function renderMarkdown(source) {
   return out.join("");
 }
 
-function renderCardPreview(source) {
-  const lines = String(source ?? "").replace(/\r\n?/g, "\n").split("\n");
-  const out = [];
-  let inFence = false;
-  for (const raw of lines) {
-    const trimmed = raw.trim();
-    if (/^(```|~~~)/.test(trimmed)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (!trimmed) {
-      out.push("");
-      continue;
-    }
-    if (inFence) {
-      out.push(escapeHtml(raw));
-      continue;
-    }
-    if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(raw)) continue;
-    const media = standaloneMedia(raw);
-    if (media) {
-      if (media.type === "image" || media.type === "text") out.push(escapeHtml(media.alt || media.text || "Image"));
-      else if (media.type === "video" || media.type === "video-embed") out.push("Video");
-      continue;
-    }
-    const cleaned = trimmed
-      .replace(/^#{1,6}\s+/, "")
-      .replace(/^>\s?/, "")
-      .replace(/^[-*+]\s+/, "• ")
-      .replace(/^\d+[.)]\s+/, "");
-    out.push(renderInlineMarkdown(cleaned, { allowLinks: false, allowMedia: false }));
+const RICH_BLOCK_TAGS = new Set([
+  "P",
+  "DIV",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "UL",
+  "OL",
+  "LI",
+  "BLOCKQUOTE",
+  "PRE",
+  "FIGURE",
+  "HR",
+]);
+
+const RICH_ALLOWED_TAGS = new Set([
+  ...RICH_BLOCK_TAGS,
+  "BR",
+  "STRONG",
+  "EM",
+  "DEL",
+  "CODE",
+  "A",
+  "IMG",
+  "VIDEO",
+  "IFRAME",
+]);
+
+const RICH_DROP_TAGS = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "OBJECT", "EMBED", "LINK", "META", "SVG", "MATH"]);
+
+function safeIframeSrc(raw) {
+  const url = normalizeMdUrl(raw);
+  if (!url || !url.startsWith("https://")) return "";
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname === "www.youtube-nocookie.com" && parsed.pathname.startsWith("/embed/")) return parsed.href;
+    if (parsed.hostname === "player.vimeo.com" && parsed.pathname.startsWith("/video/")) return parsed.href;
+  } catch {
+    /* fall through */
   }
-  while (out.length && out[0] === "") out.shift();
-  while (out.length && out[out.length - 1] === "") out.pop();
-  return out.join("<br>");
+  return "";
+}
+
+function appendSanitizedRich(node, parent, doc) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = (node.nodeValue || "").replace(/\u200b/g, "").replace(/\u00a0/g, " ");
+    if (text) parent.appendChild(doc.createTextNode(text));
+    return;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return;
+
+  const tag = node.tagName;
+  if (RICH_DROP_TAGS.has(tag)) return;
+
+  if (tag === "SPAN") {
+    const temp = doc.createElement("div");
+    for (const child of node.childNodes) appendSanitizedRich(child, temp, doc);
+    if (!temp.childNodes.length) return;
+    const style = node.style;
+    const decoration = `${style.textDecorationLine || ""} ${style.textDecoration || ""}`.toLowerCase();
+    let result = temp;
+    if (style.fontStyle === "italic") {
+      const em = doc.createElement("em");
+      while (result.firstChild) em.appendChild(result.firstChild);
+      result = em;
+    }
+    if (style.fontWeight === "bold" || Number(style.fontWeight) >= 600) {
+      const strong = doc.createElement("strong");
+      while (result.firstChild) strong.appendChild(result.firstChild);
+      result = strong;
+    }
+    if (decoration.includes("line-through")) {
+      const del = doc.createElement("del");
+      while (result.firstChild) del.appendChild(result.firstChild);
+      result = del;
+    }
+    if (result === temp) {
+      while (temp.firstChild) parent.appendChild(temp.firstChild);
+    } else {
+      parent.appendChild(result);
+    }
+    return;
+  }
+
+  let outTag = tag;
+  if (tag === "B") outTag = "STRONG";
+  else if (tag === "I") outTag = "EM";
+  else if (tag === "S" || tag === "STRIKE") outTag = "DEL";
+
+  if (outTag === "A") {
+    const href = normalizeMdUrl(node.getAttribute("href"), true);
+    if (!href) {
+      for (const child of node.childNodes) appendSanitizedRich(child, parent, doc);
+      return;
+    }
+    const link = doc.createElement("a");
+    link.setAttribute("href", href);
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener noreferrer");
+    for (const child of node.childNodes) appendSanitizedRich(child, link, doc);
+    parent.appendChild(link);
+    return;
+  }
+
+  if (outTag === "IMG") {
+    const src = normalizeMdUrl(node.getAttribute("src"));
+    if (!src) return;
+    const img = doc.createElement("img");
+    img.setAttribute("src", src);
+    img.setAttribute("alt", node.getAttribute("alt") || "");
+    img.setAttribute("loading", "lazy");
+    img.setAttribute("decoding", "async");
+    img.setAttribute("referrerpolicy", "no-referrer");
+    parent.appendChild(img);
+    return;
+  }
+
+  if (outTag === "VIDEO") {
+    const src = normalizeMdUrl(node.getAttribute("src"));
+    if (!src) return;
+    const video = doc.createElement("video");
+    video.setAttribute("src", src);
+    video.setAttribute("controls", "");
+    video.setAttribute("playsinline", "");
+    video.setAttribute("preload", "metadata");
+    parent.appendChild(video);
+    return;
+  }
+
+  if (outTag === "IFRAME") {
+    const src = safeIframeSrc(node.getAttribute("src"));
+    if (!src) return;
+    const iframe = doc.createElement("iframe");
+    iframe.setAttribute("src", src);
+    iframe.setAttribute("title", node.getAttribute("title") || "Embedded video");
+    iframe.setAttribute("loading", "lazy");
+    if (node.hasAttribute("allow")) iframe.setAttribute("allow", node.getAttribute("allow"));
+    if (node.hasAttribute("referrerpolicy")) iframe.setAttribute("referrerpolicy", node.getAttribute("referrerpolicy"));
+    iframe.setAttribute("allowfullscreen", "");
+    parent.appendChild(iframe);
+    return;
+  }
+
+  if (!RICH_ALLOWED_TAGS.has(outTag)) {
+    for (const child of node.childNodes) appendSanitizedRich(child, parent, doc);
+    return;
+  }
+
+  if (outTag === "BR" || outTag === "HR") {
+    parent.appendChild(doc.createElement(outTag.toLowerCase()));
+    return;
+  }
+
+  const element = doc.createElement(outTag.toLowerCase());
+  if (outTag === "UL" && node.classList.contains("rich-checklist")) element.className = "rich-checklist";
+  if (outTag === "LI") {
+    const checked = node.getAttribute("data-checked");
+    if (checked === "true" || checked === "false") element.setAttribute("data-checked", checked);
+  }
+  for (const child of node.childNodes) appendSanitizedRich(child, element, doc);
+  parent.appendChild(element);
+}
+
+function normalizeRichBlocks(root, doc) {
+  const out = doc.createElement("div");
+  let inline = [];
+  const groupHasContent = (nodes) => {
+    for (const node of nodes) {
+      if (node.nodeType === Node.ELEMENT_NODE && /^(IMG|VIDEO|IFRAME|HR)$/.test(node.tagName)) return true;
+      if ((node.textContent || "").replace(/\u200b/g, "").trim()) return true;
+    }
+    return false;
+  };
+  const flush = () => {
+    if (!inline.length) return;
+    if (groupHasContent(inline)) {
+      const paragraph = doc.createElement("p");
+      for (const node of inline) paragraph.appendChild(node);
+      out.appendChild(paragraph);
+    }
+    inline = [];
+  };
+  for (const node of Array.from(root.childNodes)) {
+    if (node.nodeType === Node.ELEMENT_NODE && RICH_BLOCK_TAGS.has(node.tagName)) {
+      flush();
+      out.appendChild(node);
+    } else {
+      inline.push(node);
+    }
+  }
+  flush();
+  return out;
+}
+
+function richTextIsEmpty(html) {
+  const source = String(html ?? "");
+  if (!source.trim()) return true;
+  const template = document.createElement("template");
+  template.innerHTML = source;
+  if (template.content.querySelector("img, video, iframe, hr")) return false;
+  const text = (template.content.textContent || "").replace(/\u200b/g, "").replace(/\u00a0/g, " ").trim();
+  return !text;
+}
+
+function sanitizeRichHtml(html) {
+  const source = String(html ?? "");
+  if (!source.trim()) return "";
+  const doc = new DOMParser().parseFromString(source, "text/html");
+  const clean = doc.createElement("div");
+  for (const child of doc.body.childNodes) appendSanitizedRich(child, clean, doc);
+  const normalized = normalizeRichBlocks(clean, doc);
+  const result = normalized.innerHTML;
+  return richTextIsEmpty(result) ? "" : result;
+}
+
+function richHtmlForEditing(note) {
+  const source = note.body_format === "html" ? note.body : renderMarkdown(note.body);
+  return sanitizeRichHtml(source);
+}
+
+function richEditorInnerHtml(html) {
+  const clean = sanitizeRichHtml(html);
+  return clean || "<p><br></p>";
+}
+
+function richInlineToMarkdown(node) {
+  if (node.nodeType === Node.TEXT_NODE) return (node.nodeValue || "").replace(/\u200b/g, "").replace(/\u00a0/g, " ");
+  if (node.nodeType !== Node.ELEMENT_NODE) return "";
+  const tag = node.tagName;
+  const inner = Array.from(node.childNodes).map(richInlineToMarkdown).join("");
+  if (tag === "BR") return "\n";
+  if (tag === "STRONG" || tag === "B") return inner.trim() ? `**${inner}**` : inner;
+  if (tag === "EM" || tag === "I") return inner.trim() ? `*${inner}*` : inner;
+  if (tag === "DEL" || tag === "S" || tag === "STRIKE") return inner.trim() ? `~~${inner}~~` : inner;
+  if (tag === "CODE") return inner ? `\`${inner}\`` : "";
+  if (tag === "A") {
+    const href = node.getAttribute("href") || "";
+    if (!href) return inner;
+    return `[${inner.trim() ? inner : href}](${href})`;
+  }
+  if (tag === "IMG") {
+    const src = node.getAttribute("src") || "";
+    return src ? `![${node.getAttribute("alt") || ""}](${src})` : "";
+  }
+  if (tag === "VIDEO" || tag === "IFRAME") {
+    const src = node.getAttribute("src") || "";
+    return src ? `\n${src}\n` : "";
+  }
+  return inner;
+}
+
+function richBlockToMarkdown(node) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = (node.nodeValue || "").replace(/\u200b/g, "");
+    return text.trim() ? text : "";
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return "";
+  const tag = node.tagName;
+  const inline = () => Array.from(node.childNodes).map(richInlineToMarkdown).join("");
+  if (/^H[1-6]$/.test(tag)) {
+    const text = inline().trim();
+    return text ? `${"#".repeat(Number(tag[1]))} ${text}` : "";
+  }
+  if (tag === "P") return inline().trim();
+  if (tag === "DIV") {
+    if (Array.from(node.children).some((child) => RICH_BLOCK_TAGS.has(child.tagName))) {
+      return Array.from(node.childNodes).map(richBlockToMarkdown).filter(Boolean).join("\n\n");
+    }
+    return inline().trim();
+  }
+  if (tag === "UL" || tag === "OL") {
+    const checklist = node.classList.contains("rich-checklist");
+    return Array.from(node.children)
+      .filter((child) => child.tagName === "LI")
+      .map((li, index) => {
+        const text = Array.from(li.childNodes).map(richInlineToMarkdown).join("").trim();
+        if (tag === "OL") return `${index + 1}. ${text}`;
+        if (checklist) return `- [${li.getAttribute("data-checked") === "true" ? "x" : " "}] ${text}`;
+        return `- ${text}`;
+      })
+      .join("\n");
+  }
+  if (tag === "BLOCKQUOTE") {
+    const inner = Array.from(node.childNodes).map(richBlockToMarkdown).filter(Boolean).join("\n\n");
+    return inner
+      .split("\n")
+      .map((line) => `> ${line}`)
+      .join("\n");
+  }
+  if (tag === "PRE") {
+    const code = (node.textContent || "").replace(/\u200b/g, "");
+    return `\`\`\`\n${code}\n\`\`\``;
+  }
+  if (tag === "HR") return "---";
+  if (tag === "FIGURE") {
+    const img = node.querySelector("img");
+    if (img) return richInlineToMarkdown(img);
+    return Array.from(node.childNodes).map(richBlockToMarkdown).filter(Boolean).join("\n\n");
+  }
+  if (tag === "IMG" || tag === "VIDEO" || tag === "IFRAME") return richInlineToMarkdown(node).trim();
+  if (tag === "BR") return "";
+  return inline().trim();
+}
+
+function richHtmlToMarkdown(html) {
+  const clean = sanitizeRichHtml(html);
+  if (!clean) return "";
+  const template = document.createElement("template");
+  template.innerHTML = clean;
+  return Array.from(template.content.childNodes)
+    .map(richBlockToMarkdown)
+    .filter(Boolean)
+    .join("\n\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function markdownForDraft(draft) {
+  let markdown = richHtmlToMarkdown(draft.body);
+  if (draft.tab === "tasks" && draft.items.length) {
+    const items = draft.items.map((item) => `- [${item.done ? "x" : " "}] ${item.text}`).join("\n");
+    markdown = markdown ? `${markdown}\n\n${items}` : items;
+  }
+  return markdown;
 }
 
 /* ------------------------------------------------------------------ */
@@ -470,22 +785,19 @@ let sessionSeq = 0;
 let editor = null; // { id, isNew, draft, seenStamp }
 let draftTimer = null;
 let authTask = Promise.resolve();
-let formatSelection = null; // { start, end } captured while the format toolbar is shown
-let formatRaf = 0;
-let formatSelecting = false;
 
 let idbWriteChain = Promise.resolve();
 
 function loadPrefs() {
-  const fallback = { tab: "personal", layout: "grid", collapsed: [] };
+  const fallback = { tab: "notes", layout: "grid", collapsed: [] };
   try {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
-    const tab = TABS.includes(raw.tab) ? raw.tab : fallback.tab;
+    const tab = raw.tab === "tasks" ? "tasks" : fallback.tab;
     const layout = raw.layout === "list" ? "list" : "grid";
     const collapsed = Array.isArray(raw.collapsed) ? raw.collapsed.filter((id) => typeof id === "string") : [];
-    return { tab, layout, collapsed: new Set(collapsed), searchOpen: false, query: "" };
+    return { tab, layout, collapsed: new Set(collapsed), searchOpen: false, query: "", tag: null };
   } catch {
-    return { ...fallback, collapsed: new Set(), searchOpen: false, query: "" };
+    return { ...fallback, collapsed: new Set(), searchOpen: false, query: "", tag: null };
   }
 }
 
@@ -536,7 +848,7 @@ function ownerIdOf(value) {
 
 function normalizeRemote(raw, owner) {
   if (!raw || typeof raw !== "object" || typeof raw.id !== "string") return null;
-  const tab = TABS.includes(raw.tab) ? raw.tab : "personal";
+  const tab = raw.tab === "tasks" ? "tasks" : "notes";
   let items = cleanItems(raw.items);
   let done = !!raw.done;
   if (tab !== "tasks") {
@@ -550,7 +862,15 @@ function normalizeRemote(raw, owner) {
     owner: ownerIdOf(raw.owner) || owner,
     tab,
     title: typeof raw.title === "string" ? raw.title : raw.title == null ? "" : String(raw.title),
+    description:
+      typeof raw.description === "string"
+        ? raw.description
+        : raw.description == null
+          ? ""
+          : String(raw.description),
+    tags: normalizeTags(raw.tags),
     body: typeof raw.body === "string" ? raw.body : raw.body == null ? "" : String(raw.body),
+    body_format: raw.body_format === "html" ? "html" : "markdown",
     items,
     done,
     client_updated: Number(raw.client_updated) || 0,
@@ -576,9 +896,18 @@ function normalizeQueue(raw, owner) {
     } else if (item.op === "create" || item.op === "update") {
       if (!item.payload || typeof item.payload !== "object") continue;
       if (item.op === "create") {
-        out.push({ op: "create", noteId: item.noteId, owner, payload: { ...item.payload, id: item.noteId, owner } });
+        const payload = { ...item.payload, id: item.noteId, owner };
+        payload.tab = payload.tab === "tasks" ? "tasks" : "notes";
+        payload.description = typeof payload.description === "string" ? payload.description : "";
+        payload.tags = normalizeTags(payload.tags);
+        payload.body_format = payload.body_format === "html" ? "html" : "markdown";
+        out.push({ op: "create", noteId: item.noteId, owner, payload });
       } else {
         const { id, owner: _ignored, ...payload } = item.payload;
+        payload.tab = payload.tab === "tasks" ? "tasks" : "notes";
+        payload.description = typeof payload.description === "string" ? payload.description : "";
+        payload.tags = normalizeTags(payload.tags);
+        payload.body_format = payload.body_format === "html" ? "html" : "markdown";
         out.push({ op: "update", noteId: item.noteId, owner, payload });
       }
     }
@@ -594,7 +923,10 @@ function makeUpdatePayload(note) {
   return {
     tab: note.tab,
     title: note.title,
+    description: note.description,
+    tags: normalizeTags(note.tags),
     body: note.body,
+    body_format: note.body_format === "html" ? "html" : "markdown",
     items: cloneItems(note.items),
     done: !!note.done,
     client_updated: note.client_updated,
@@ -611,7 +943,10 @@ function serializeNote(note) {
     owner: note.owner,
     tab: note.tab,
     title: note.title,
+    description: note.description,
+    tags: normalizeTags(note.tags),
     body: note.body,
+    body_format: note.body_format === "html" ? "html" : "markdown",
     items: cloneItems(note.items),
     done: !!note.done,
     client_updated: note.client_updated,
@@ -635,7 +970,16 @@ function serializeMutation(mutation) {
 
 function sameContent(a, b) {
   if (!a || !b) return false;
-  if (a.tab !== b.tab || a.title !== b.title || a.body !== b.body) return false;
+  if (
+    a.tab !== b.tab ||
+    a.title !== b.title ||
+    (a.description || "") !== (b.description || "") ||
+    (a.body_format || "markdown") !== (b.body_format || "markdown") ||
+    a.body !== b.body ||
+    normalizeTags(a.tags).join(" ") !== normalizeTags(b.tags).join(" ")
+  ) {
+    return false;
+  }
   if (a.tab === "tasks") {
     if (!!a.done !== !!b.done) return false;
     if (a.items.length !== b.items.length) return false;
@@ -690,38 +1034,71 @@ function renderTabs() {
   renderView();
 }
 
+function tagChipsHtml(tags) {
+  const list = normalizeTags(tags);
+  if (!list.length) return "";
+  return `<span class="card-tags">${list.map((tag) => `<span class="tag-chip">#${escapeHtml(tag)}</span>`).join("")}</span>`;
+}
+
+function htmlToPlainText(html) {
+  const template = document.createElement("template");
+  template.innerHTML = String(html ?? "");
+  return template.content.textContent || "";
+}
+
+function noteBodyText(note) {
+  return note.body_format === "html" ? htmlToPlainText(note.body) : note.body;
+}
+
+function noteMatchesQuery(note, query) {
+  if (!query) return true;
+  if (note.title.toLowerCase().includes(query)) return true;
+  if ((note.description || "").toLowerCase().includes(query)) return true;
+  if (note.tags.some((tag) => tag.includes(query) || `#${tag}`.includes(query))) return true;
+  if (noteBodyText(note).toLowerCase().includes(query)) return true;
+  return note.items.some((item) => item.text.toLowerCase().includes(query));
+}
+
 function renderView() {
   if (!session) return;
   const query = ui.query.trim().toLowerCase();
   const notes = [...session.notes.values()];
-  const inTab = notes.filter((note) => note.tab === ui.tab);
-  const visible = inTab
-    .filter((note) => {
-      if (!query) return true;
-      if (note.title.toLowerCase().includes(query)) return true;
-      if (note.body.toLowerCase().includes(query)) return true;
-      return note.items.some((item) => item.text.toLowerCase().includes(query));
-    })
+  const inView = notes.filter((note) => (ui.tab === "tasks" ? note.tab === "tasks" : note.tab !== "tasks"));
+  const viewTags = [...new Set(inView.flatMap((note) => note.tags))].sort((a, b) => a.localeCompare(b));
+  if (ui.tag && !viewTags.includes(ui.tag)) ui.tag = null;
+  dom.tagFilters.hidden = viewTags.length === 0;
+  dom.tagFilters.innerHTML = viewTags.length
+    ? `<button class="tag-filter" type="button" data-filter-tag="" aria-pressed="${ui.tag === null}">All</button>${viewTags
+        .map(
+          (tag) =>
+            `<button class="tag-filter" type="button" data-filter-tag="${escapeHtml(tag)}" aria-pressed="${ui.tag === tag}">#${escapeHtml(tag)}</button>`,
+        )
+        .join("")}`
+    : "";
+
+  const tagged = ui.tag ? inView.filter((note) => note.tags.includes(ui.tag)) : inView;
+  const visible = tagged
+    .filter((note) => noteMatchesQuery(note, query))
     .sort((a, b) => (b._order || 0) - (a._order || 0) || (b.client_updated || 0) - (a.client_updated || 0));
 
   if (ui.tab === "tasks") {
     dom.view.className = "view task-view";
-    dom.view.innerHTML = visible.length ? visible.map(renderTaskCard).join("") : renderEmptyState(inTab.length, query);
+    dom.view.innerHTML = visible.length ? visible.map(renderTaskCard).join("") : renderEmptyState(inView.length, query, ui.tag);
     return;
   }
 
   dom.view.className = ui.layout === "list" ? "view list-view" : "view grid-view";
-  dom.view.innerHTML = visible.length ? visible.map(renderNoteCard).join("") : renderEmptyState(inTab.length, query);
+  dom.view.innerHTML = visible.length ? visible.map(renderNoteCard).join("") : renderEmptyState(inView.length, query, ui.tag);
 }
 
 function renderNoteCard(note) {
   const untitled = note.title.trim() === "";
   const title = untitled ? "Untitled" : escapeHtml(note.title);
-  const previewHtml = renderCardPreview(note.body);
-  const preview = previewHtml ? `<span class="note-preview">${previewHtml}</span>` : "";
+  const description = note.description.trim() ? `<span class="note-description">${escapeHtml(note.description.trim())}</span>` : "";
   return `<button class="note-card" type="button" data-action="open" data-id="${escapeHtml(note.id)}">
     <span class="note-title${untitled ? " is-untitled" : ""}">${title}</span>
-    ${preview}
+    ${description}
+    ${tagChipsHtml(note.tags)}
   </button>`;
 }
 
@@ -742,11 +1119,18 @@ function renderTaskCard(note) {
   const titleClass = `task-open${untitled ? " is-untitled" : ""}`;
   const title = untitled ? "Untitled" : escapeHtml(note.title);
   const id = escapeHtml(note.id);
+  const description = note.description.trim() ? `<span class="task-description">${escapeHtml(note.description.trim())}</span>` : "";
+  const copy = (titleHtml) =>
+    `<div class="task-copy">
+      ${titleHtml}
+      ${description}
+      ${tagChipsHtml(note.tags)}
+    </div>`;
 
   if (note.items.length === 0) {
     const done = !!note.done;
     return `<article class="task-card task-single${done ? " is-done" : ""}">
-      <button class="${titleClass}" type="button" data-action="open" data-id="${id}">${title}</button>
+      ${copy(`<button class="${titleClass}" type="button" data-action="open" data-id="${id}">${title}</button>`)}
       <button class="task-check" type="button" role="checkbox" aria-checked="${done}" aria-label="${done ? "Mark task as not done" : "Mark task as done"}" data-action="toggle-done" data-id="${id}">
         <span class="task-check-ring">${CHECK_SVG}</span>
       </button>
@@ -768,7 +1152,7 @@ function renderTaskCard(note) {
 
   return `<article class="task-card checklist-card${collapsed ? " is-collapsed" : ""}">
     <div class="checklist-head">
-      <button class="${titleClass}" type="button" data-action="open" data-id="${id}">${title}</button>
+      ${copy(`<button class="${titleClass}" type="button" data-action="open" data-id="${id}">${title}</button>`)}
       <button class="ring-btn" type="button" data-action="toggle-collapse" data-id="${id}" aria-expanded="${!collapsed}" aria-label="${collapsed ? "Expand checklist" : "Collapse checklist"}, ${doneCount} of ${note.items.length} complete">
         ${ringSvg(note)}
       </button>
@@ -777,17 +1161,20 @@ function renderTaskCard(note) {
   </article>`;
 }
 
-function renderEmptyState(countInTab, query) {
+function renderEmptyState(countInView, query, tag) {
   let title;
   let hint;
   if (query) {
     title = "No matches";
     hint = "Try another word or clear the filter.";
+  } else if (tag) {
+    title = `Nothing tagged #${escapeHtml(tag)}`;
+    hint = "Try another tag or choose All.";
   } else if (ui.tab === "tasks") {
     title = "Nothing to do";
     hint = "Tap + to add a task.";
   } else {
-    title = countInTab ? "Nothing here yet" : "No notes yet";
+    title = countInView ? "Nothing here yet" : "No notes yet";
     hint = "Tap + to write your first one.";
   }
   return `<div class="empty"><p class="empty-title">${title}</p><p class="empty-hint">${hint}</p></div>`;
@@ -870,7 +1257,10 @@ function createNote() {
     owner: s.owner,
     tab: ui.tab,
     title: "",
+    description: "",
+    tags: [],
     body: "",
+    body_format: "html",
     items: [],
     done: false,
     client_updated: now,
@@ -933,14 +1323,16 @@ function draftFromNote(note) {
   return {
     tab: note.tab,
     title: note.title,
-    body: note.body,
+    description: note.description || "",
+    tags: normalizeTags(note.tags),
+    body: richHtmlForEditing(note),
     items: cloneItems(note.items),
     done: !!note.done,
   };
 }
 
 function draftIsBlank(draft) {
-  if (draft.title.trim() || draft.body.trim()) return false;
+  if (draft.title.trim() || draft.description.trim() || !richTextIsEmpty(draft.body)) return false;
   if (draft.tab !== "tasks") return true;
   if (draft.items.some((item) => item.text.trim())) return false;
   // Empty checklist rows do not make a new task worth keeping.
@@ -964,8 +1356,6 @@ function editorTaskHtml(draft) {
           <span class="item-toggle-ring">${CHECK_SVG_SMALL}</span>
         </button>
       </div>
-      <div class="editor-rule"></div>
-      <button class="add-item-btn" type="button" data-action="editor-add-item">${PLUS_SVG}<span>Add checklist item</span></button>
     </div>`;
   }
 
@@ -984,61 +1374,62 @@ function editorTaskHtml(draft) {
   return `<div class="task-editor">
     <p class="task-editor-label">Checklist</p>
     ${rows}
-    <button class="add-item-btn" type="button" data-action="editor-add-item">${PLUS_SVG}<span>Add item</span></button>
   </div>`;
 }
 
+function richFormatButtonsHtml() {
+  return `<button class="format-btn" type="button" data-format="bold" aria-label="Bold" title="Bold">
+      <span class="format-glyph" aria-hidden="true">B</span>
+    </button>
+    <button class="format-btn" type="button" data-format="italic" aria-label="Italic" title="Italic">
+      <span class="format-glyph" aria-hidden="true">I</span>
+    </button>
+    <button class="format-btn" type="button" data-format="strike" aria-label="Strikethrough" title="Strikethrough">
+      <span class="format-glyph" aria-hidden="true">S</span>
+    </button>
+    <button class="format-btn" type="button" data-format="code" aria-label="Inline code" title="Inline code">
+      <span class="format-code" aria-hidden="true">&lt;/&gt;</span>
+    </button>
+    <button class="format-btn" type="button" data-format="link" aria-label="Add link" title="Add link">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <path d="M10.2 13.8a4 4 0 0 0 5.7 0l2.5-2.5a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.8 10.2a4 4 0 0 0-5.7 0l-2.5 2.5a4 4 0 0 0 5.7 5.7l1.2-1.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+      </svg>
+    </button>`;
+}
+
 function editorAccessoryHtml(draft) {
-  if (draft.tab === "tasks") {
-    return `<div class="editor-accessory">
-      <div class="editor-accessory-bar" role="toolbar" aria-label="Checklist">
-        <button class="accessory-add" type="button" data-action="editor-add-item" aria-label="Add checklist item">
-          ${CHECKLIST_ICON_SVG}<span>Add item</span>
-        </button>
+  const isTask = draft.tab === "tasks";
+  return `<div class="editor-accessory" hidden>
+    <div class="editor-accessory-bar" role="toolbar" aria-label="${isTask ? "Editor tools" : "Text formatting"}">
+      <div class="accessory-formats" hidden>
+        ${richFormatButtonsHtml()}
+        ${isTask ? '<span class="accessory-sep" aria-hidden="true"></span>' : ""}
       </div>
-    </div>`;
-  }
-  return `<div class="editor-accessory">
-    <div class="editor-accessory-bar" role="toolbar" aria-label="Text formatting">
-      <button class="format-btn" type="button" data-format="bold" aria-label="Bold" title="Bold">
-        <span class="format-glyph" aria-hidden="true">B</span>
-      </button>
-      <button class="format-btn" type="button" data-format="italic" aria-label="Italic" title="Italic">
-        <span class="format-glyph" aria-hidden="true">I</span>
-      </button>
-      <button class="format-btn" type="button" data-format="strike" aria-label="Strikethrough" title="Strikethrough">
-        <span class="format-glyph" aria-hidden="true">S</span>
-      </button>
-      <button class="format-btn" type="button" data-format="code" aria-label="Inline code" title="Inline code">
-        <span class="format-code" aria-hidden="true">&lt;/&gt;</span>
-      </button>
-      <button class="format-btn" type="button" data-format="link" aria-label="Add link" title="Add link">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <path d="M10.2 13.8a4 4 0 0 0 5.7 0l2.5-2.5a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.8 10.2a4 4 0 0 0-5.7 0l-2.5 2.5a4 4 0 0 0 5.7 5.7l1.2-1.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-        </svg>
-      </button>
+      ${
+        isTask
+          ? `<button class="accessory-add" type="button" data-action="editor-add-item" aria-label="Add checklist item">
+              ${CHECKLIST_ICON_SVG}<span>Add item</span>
+            </button>`
+          : ""
+      }
     </div>
   </div>`;
 }
 
 function renderEditor({ focus = null } = {}) {
   if (!editor) return;
-  hideFormatToolbar();
   const draft = editor.draft;
-  const isPreview = editor.mode === "preview";
-  const hasAccessory = !isPreview;
+  const isMarkdownView = editor.mode === "markdown";
+  const hasAccessory = !isMarkdownView;
   const tabButtons = TABS.map(
     (tab) =>
       `<button class="editor-tab" type="button" data-editor-tab="${tab}" aria-pressed="${draft.tab === tab}">${TAB_LABELS[tab]}</button>`,
   ).join("");
   const bodyPlaceholder = draft.tab === "tasks" ? "Add context (optional)…" : "Start writing…";
-  const bodyHtml = isPreview
-    ? `<div class="editor-preview markdown-body" id="editor-preview">${
-        draft.body.trim()
-          ? renderMarkdown(draft.body)
-          : '<p class="editor-preview-empty">Nothing to preview yet.</p>'
-      }</div>`
-    : `<textarea class="editor-body" id="editor-body" placeholder="${bodyPlaceholder}" aria-label="Body" spellcheck="true">${escapeHtml(draft.body)}</textarea>`;
+  const richEmpty = richTextIsEmpty(draft.body);
+  const bodyHtml = isMarkdownView
+    ? `<pre class="editor-markdown" id="editor-markdown">${escapeHtml(markdownForDraft(draft))}</pre>`
+    : `<div class="editor-body rich-editor markdown-body${richEmpty ? " is-empty" : ""}" id="editor-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Body" spellcheck="true" data-placeholder="${escapeHtml(bodyPlaceholder)}">${richEditorInnerHtml(draft.body)}</div>`;
 
   const isEntering = !dom.editorRoot.querySelector(".editor");
   dom.editorRoot.innerHTML = `<div class="editor${draft.tab === "tasks" ? " task-mode" : ""}${hasAccessory ? " has-accessory" : ""}${isEntering ? " is-entering" : ""}" role="dialog" aria-modal="true" aria-label="Edit ${editorKind(draft).toLowerCase()}">
@@ -1047,10 +1438,9 @@ function renderEditor({ focus = null } = {}) {
         <button class="icon-btn" type="button" id="editor-close" aria-label="Close editor">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
-        <span class="editor-kind">${editorKind(draft)}</span>
         <div class="editor-actions">
-          <button class="icon-btn editor-mode" type="button" id="editor-mode" aria-label="${isPreview ? "Edit" : "Preview"}" title="${isPreview ? "Edit" : "Preview"}">
-            ${isPreview ? PENCIL_SVG : EYE_SVG}
+          <button class="editor-mode-btn" type="button" id="editor-mode" aria-label="${isMarkdownView ? "Back to editor" : "Markdown view"}" title="${isMarkdownView ? "Back to editor" : "Markdown view"}">
+            ${isMarkdownView ? PENCIL_SVG : EYE_SVG}<span>${isMarkdownView ? "Editor" : "Markdown"}</span>
           </button>
           <button class="icon-btn editor-delete" type="button" id="editor-delete" aria-label="Delete ${editorKind(draft).toLowerCase()}">
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 7h14M10 7V5.5A1.5 1.5 0 0 1 11.5 4h1A1.5 1.5 0 0 1 14 5.5V7m-7 0 .8 11.1A1.5 1.5 0 0 0 9.3 19.5h5.4a1.5 1.5 0 0 0 1.5-1.4L17 7M10 10.5v5M14 10.5v5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -1058,24 +1448,31 @@ function renderEditor({ focus = null } = {}) {
         </div>
       </div>
       <input class="editor-title" id="editor-title" type="text" value="${escapeHtml(draft.title)}" placeholder="Title" aria-label="Title" autocomplete="off" enterkeyhint="done" />
+      <input class="editor-description" id="editor-description" type="text" value="${escapeHtml(draft.description)}" placeholder="Description" aria-label="Description" autocomplete="off" enterkeyhint="done" />
+      <div class="editor-tags-row">
+        <span class="editor-tags-hash" aria-hidden="true">#</span>
+        <input class="editor-tags" id="editor-tags" type="text" value="${escapeHtml(tagsInputText(draft.tags))}" placeholder="Add tags" aria-label="Tags" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" />
+      </div>
       <div class="editor-tabs" role="group" aria-label="Note type">${tabButtons}</div>
       ${bodyHtml}
-      ${editorTaskHtml(draft)}
-      ${
-        isPreview
-          ? ""
-          : '<p class="editor-hint">Markdown · <code>![alt](image-url)</code> for images · a YouTube, Vimeo or video URL on its own line embeds.</p>'
-      }
+      ${isMarkdownView ? "" : editorTaskHtml(draft)}
     </div>
     ${hasAccessory ? editorAccessoryHtml(draft) : ""}
   </div>`;
 
   document.body.classList.add("editor-open");
-  autoGrowBody();
+  const richBody = $("editor-body");
+  if (richBody) {
+    normalizeRichChecklistItems(richBody);
+    refreshRichPlaceholder(richBody);
+  }
   syncKeyboardInset();
   syncEditorAccessory();
 
-  if (!focus) return;
+  if (!focus) {
+    syncEditorAccessory();
+    return;
+  }
   const target =
     focus === "title"
       ? $("editor-title")
@@ -1088,10 +1485,9 @@ function renderEditor({ focus = null } = {}) {
             : null;
   if (target) {
     target.focus({ preventScroll: true });
-    if (
-      typeof target.setSelectionRange === "function" &&
-      (target.id === "editor-body" || (target.tagName === "INPUT" && target.type === "text"))
-    ) {
+    if (target.id === "editor-body" && target.isContentEditable) {
+      focusRichEnd(target);
+    } else if (target.tagName === "INPUT" && target.type === "text") {
       const end = target.value.length;
       try {
         target.setSelectionRange(end, end);
@@ -1103,13 +1499,6 @@ function renderEditor({ focus = null } = {}) {
   syncEditorAccessory();
 }
 
-function autoGrowBody() {
-  const element = $("editor-body");
-  if (!element) return;
-  element.style.height = "auto";
-  element.style.height = `${element.scrollHeight}px`;
-}
-
 function syncKeyboardInset() {
   const viewport = window.visualViewport;
   const inset = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
@@ -1119,233 +1508,299 @@ function syncKeyboardInset() {
 
 function syncEditorAccessory() {
   const accessory = dom.editorRoot.querySelector(".editor-accessory");
-  if (!accessory) return;
-  if (!accessory.querySelector("[data-format]")) {
-    accessory.hidden = false;
-    return;
-  }
+  if (!accessory || !editor || editor.mode === "markdown") return;
   const active = document.activeElement;
-  accessory.hidden = !(active && (active.id === "editor-body" || accessory.contains(active)));
-}
-
-function hideFormatToolbar() {
-  if (dom.formatToolbar) {
-    dom.formatToolbar.hidden = true;
-    dom.formatToolbar.style.visibility = "";
+  if (active && accessory.contains(active)) return;
+  const typing =
+    active &&
+    dom.editorRoot.contains(active) &&
+    (active.id === "editor-title" ||
+      active.id === "editor-description" ||
+      active.id === "editor-tags" ||
+      active.id === "editor-body" ||
+      active.classList?.contains("edit-item-input"));
+  if (!typing) {
+    accessory.hidden = true;
+    return;
   }
-  formatSelection = null;
+  const formats = accessory.querySelector(".accessory-formats");
+  const hasAdd = !!accessory.querySelector(".accessory-add");
+  if (formats) formats.hidden = active.id !== "editor-body";
+  if (hasAdd) {
+    accessory.hidden = false;
+  } else {
+    accessory.hidden = active.id !== "editor-body";
+  }
 }
 
-function scheduleFormatToolbar() {
-  if (formatRaf) cancelAnimationFrame(formatRaf);
-  formatRaf = requestAnimationFrame(() => {
-    formatRaf = 0;
-    updateFormatToolbar();
-  });
+function richBodyEl() {
+  return dom.editorRoot.querySelector("#editor-body.rich-editor");
 }
 
-function selectionClientRects(textarea) {
-  const start = textarea.selectionStart;
-  const end = textarea.selectionEnd;
-  if (start == null || end == null || start === end) return null;
-  const rect = textarea.getBoundingClientRect();
-  if (!rect.width) return null;
-  const style = getComputedStyle(textarea);
-  const mirror = document.createElement("div");
-  const props = [
-    "fontFamily",
-    "fontSize",
-    "fontWeight",
-    "fontStyle",
-    "fontVariant",
-    "fontKerning",
-    "letterSpacing",
-    "lineHeight",
-    "textAlign",
-    "textIndent",
-    "textTransform",
-    "paddingTop",
-    "paddingRight",
-    "paddingBottom",
-    "paddingLeft",
-    "borderTopWidth",
-    "borderRightWidth",
-    "borderBottomWidth",
-    "borderLeftWidth",
-    "boxSizing",
-  ];
-  for (const prop of props) mirror.style[prop] = style[prop];
-  mirror.style.position = "fixed";
-  mirror.style.left = `${rect.left}px`;
-  mirror.style.top = `${rect.top - textarea.scrollTop}px`;
-  mirror.style.width = `${rect.width}px`;
-  mirror.style.height = "auto";
-  mirror.style.margin = "0";
-  mirror.style.borderStyle = "solid";
-  mirror.style.borderColor = "transparent";
-  mirror.style.background = "transparent";
-  mirror.style.visibility = "hidden";
-  mirror.style.pointerEvents = "none";
-  mirror.style.whiteSpace = "pre-wrap";
-  mirror.style.overflowWrap = "break-word";
-  mirror.style.wordBreak = "break-word";
-  mirror.appendChild(document.createTextNode(textarea.value.slice(0, start)));
-  const marker = document.createElement("span");
-  marker.textContent = textarea.value.slice(start, end);
-  mirror.appendChild(marker);
-  document.body.appendChild(mirror);
-  let rects;
+function normalizeRichChecklistItems(body) {
+  if (!body) return;
+  for (const list of body.querySelectorAll("ul.rich-checklist")) {
+    for (const item of list.children) {
+      if (item.tagName !== "LI") continue;
+      const empty = !(item.textContent || "").replace(/\u200b/g, "").trim();
+      if (item.getAttribute("data-checked") !== "true" || empty) item.setAttribute("data-checked", "false");
+    }
+  }
+}
+
+function refreshRichPlaceholder(body) {
+  if (!body) return;
+  body.classList.toggle("is-empty", richTextIsEmpty(body.innerHTML));
+}
+
+function focusRichEnd(body) {
+  if (!body) return;
+  body.focus({ preventScroll: true });
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  range.selectNodeContents(body);
+  range.collapse(false);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+function closestRichBlock(node, root) {
+  let element = node?.nodeType === Node.TEXT_NODE ? node.parentElement : node;
+  while (element && element !== root) {
+    if (RICH_BLOCK_TAGS.has(element.tagName)) return element;
+    element = element.parentElement;
+  }
+  return null;
+}
+
+function richSelectionIn(body) {
+  const selection = window.getSelection();
+  if (!selection || !selection.rangeCount) return null;
+  const range = selection.getRangeAt(0);
+  if (!body.contains(range.commonAncestorContainer)) return null;
+  return { selection, range };
+}
+
+function richTextBeforeCaret(block, range) {
+  const before = document.createRange();
+  before.selectNodeContents(block);
   try {
-    rects = Array.from(marker.getClientRects());
-  } finally {
-    mirror.remove();
+    before.setEnd(range.startContainer, range.startOffset);
+  } catch {
+    return "";
   }
-  if (!rects.length) return null;
-  return { first: rects[0], last: rects[rects.length - 1] };
+  return before.toString();
 }
 
-function updateFormatToolbar() {
-  const toolbar = dom.formatToolbar;
-  if (!toolbar) return;
-  if (formatSelecting) {
-    if (!toolbar.hidden) hideFormatToolbar();
-    return;
-  }
-  const body = $("editor-body");
-  if (!editor || editor.mode === "preview" || !body) {
-    hideFormatToolbar();
-    return;
-  }
-  if (document.activeElement && toolbar.contains(document.activeElement)) return;
-  if (document.activeElement !== body) {
-    hideFormatToolbar();
-    return;
-  }
-  const start = body.selectionStart;
-  const end = body.selectionEnd;
-  if (start == null || end == null || start === end) {
-    hideFormatToolbar();
-    return;
-  }
-  const selection = selectionClientRects(body);
-  if (!selection) {
-    hideFormatToolbar();
-    return;
-  }
-  formatSelection = { start, end };
-  toolbar.hidden = false;
-  toolbar.style.visibility = "hidden";
-  const toolbarWidth = toolbar.offsetWidth;
-  const toolbarHeight = toolbar.offsetHeight;
-  const viewportWidth = window.innerWidth;
-  const viewportHeight = window.innerHeight;
-  let left = selection.first.left + selection.first.width / 2 - toolbarWidth / 2;
-  left = Math.max(8, Math.min(viewportWidth - toolbarWidth - 8, left));
-  let top = selection.first.top - toolbarHeight - 10;
-  if (top < 8) top = selection.last.bottom + 10;
-  top = Math.max(8, Math.min(viewportHeight - toolbarHeight - 8, top));
-  toolbar.style.left = `${Math.round(left)}px`;
-  toolbar.style.top = `${Math.round(top)}px`;
-  toolbar.style.visibility = "visible";
+function richSetCaret(node, offset = 0) {
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  range.setStart(node, offset);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
 }
 
-function isWrappedByMarker(value, start, end, marker) {
-  if (start < marker.length || end + marker.length > value.length) return false;
-  if (value.slice(start - marker.length, start) !== marker) return false;
-  if (value.slice(end, end + marker.length) !== marker) return false;
-  const unit = marker[0];
-  if (unit === "*" || unit === "_" || unit === "~" || unit === "`") {
-    if (value[start - marker.length - 1] === unit) return false;
-    if (value[end + marker.length] === unit) return false;
+function richAfterEdit() {
+  const body = richBodyEl();
+  if (!body) return;
+  normalizeRichChecklistItems(body);
+  refreshRichPlaceholder(body);
+  syncDraftFromInputs();
+  scheduleDraftSave();
+}
+
+function applyRichCode() {
+  const body = richBodyEl();
+  if (!body) return;
+  const selectionData = richSelectionIn(body);
+  if (!selectionData) return;
+  const { selection, range } = selectionData;
+  if (!range.collapsed) {
+    const text = range.toString();
+    if (!text) return;
+    const code = document.createElement("code");
+    code.textContent = text;
+    range.deleteContents();
+    range.insertNode(code);
+    const after = document.createRange();
+    after.setStartAfter(code);
+    after.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(after);
+    return;
+  }
+  const code = document.createElement("code");
+  code.textContent = "\u200b";
+  range.insertNode(code);
+  const inner = document.createRange();
+  inner.setStart(code.firstChild, 1);
+  inner.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(inner);
+}
+
+function applyFormat(kind) {
+  if (!editor || editor.mode !== "rich") return;
+  const body = richBodyEl();
+  if (!body) return;
+  const selectionData = richSelectionIn(body);
+  if (!selectionData) return;
+  if (kind === "code") {
+    applyRichCode();
+    richAfterEdit();
+    return;
+  }
+  if (kind === "link") {
+    const raw = window.prompt("Link URL", "https://");
+    if (!raw) return;
+    const href = normalizeMdUrl(raw, true);
+    if (!href) return;
+    const current = richSelectionIn(body);
+    if (!current) return;
+    const { selection, range } = current;
+    const link = document.createElement("a");
+    link.setAttribute("href", href);
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener noreferrer");
+    const text = range.toString();
+    link.textContent = text || href;
+    range.deleteContents();
+    range.insertNode(link);
+    const after = document.createRange();
+    after.setStartAfter(link);
+    after.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(after);
+    richAfterEdit();
+    return;
+  }
+  const command = kind === "bold" ? "bold" : kind === "italic" ? "italic" : kind === "strike" ? "strikeThrough" : "";
+  if (!command) return;
+  document.execCommand("styleWithCSS", false, false);
+  document.execCommand(command, false, null);
+  richAfterEdit();
+}
+
+const RICH_INLINE_PATTERNS = [
+  { re: /\*\*([^*\n]+)\*\*$/, tag: "strong" },
+  { re: /\*([^*\n]+)\*$/, tag: "em" },
+  { re: /~~([^~\n]+)~~$/, tag: "del" },
+  { re: /`([^`\n]+)`$/, tag: "code" },
+  { re: /\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)$/, link: true },
+];
+
+function applyRichInlineSpace(body, range) {
+  const node = range.startContainer;
+  if (node.nodeType !== Node.TEXT_NODE) return false;
+  const before = node.nodeValue.slice(0, range.startOffset);
+  for (const pattern of RICH_INLINE_PATTERNS) {
+    const match = pattern.re.exec(before);
+    if (!match) continue;
+    const replacement = pattern.link ? document.createElement("a") : document.createElement(pattern.tag);
+    if (pattern.link) {
+      const href = normalizeMdUrl(match[2], true);
+      if (!href) continue;
+      replacement.setAttribute("href", href);
+      replacement.setAttribute("target", "_blank");
+      replacement.setAttribute("rel", "noopener noreferrer");
+      replacement.textContent = match[1];
+    } else {
+      replacement.textContent = match[1];
+    }
+    const start = range.startOffset - match[0].length;
+    const span = document.createRange();
+    span.setStart(node, start);
+    span.setEnd(node, range.startOffset);
+    span.deleteContents();
+    span.insertNode(replacement);
+    const space = document.createTextNode(" ");
+    replacement.parentNode.insertBefore(space, replacement.nextSibling);
+    const after = document.createRange();
+    after.setStartAfter(space);
+    after.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(after);
+    return true;
+  }
+  return false;
+}
+
+function applyRichBlockSpace(body, range) {
+  const block = closestRichBlock(range.startContainer, body);
+  if (!block || (block.tagName !== "P" && block.tagName !== "DIV")) return false;
+  const before = richTextBeforeCaret(block, range);
+  let command = "";
+  if (before === "###") command = "h3";
+  else if (before === "##") command = "h2";
+  else if (before === "#") command = "h1";
+  else if (before === "1.") command = "ol";
+  else if (before === "-" || before === "*") command = "ul";
+  else if (before === "[]" || before === "[ ]") command = "todo";
+  else if (before === ">") command = "blockquote";
+  if (!command) return false;
+
+  const after = document.createRange();
+  after.setStart(range.startContainer, range.startOffset);
+  after.setEnd(block, block.childNodes.length);
+  const content = after.extractContents();
+  block.replaceChildren();
+  const hasContent =
+    !!content.querySelector?.("img, video, iframe, hr") || (content.textContent || "").replace(/\u200b/g, "").trim() !== "";
+
+  if (command === "h1" || command === "h2" || command === "h3" || command === "blockquote") {
+    const replacement = document.createElement(command);
+    replacement.appendChild(content);
+    if (!hasContent) replacement.appendChild(document.createElement("br"));
+    block.replaceWith(replacement);
+    richSetCaret(replacement, 0);
+  } else {
+    const list = document.createElement(command === "ol" ? "ol" : "ul");
+    if (command === "todo") list.classList.add("rich-checklist");
+    const item = document.createElement("li");
+    item.appendChild(content);
+    if (!hasContent) item.appendChild(document.createElement("br"));
+    if (command === "todo") item.setAttribute("data-checked", "false");
+    list.appendChild(item);
+    block.replaceWith(list);
+    richSetCaret(item, 0);
   }
   return true;
 }
 
-function applyFormat(kind, { insertAtCursor = false } = {}) {
-  if (!editor) return;
-  const body = $("editor-body");
-  if (!body || editor.mode === "preview") return;
-  const value = body.value;
-  let start = body.selectionStart;
-  let end = body.selectionEnd;
-  if ((start == null || end == null || start === end) && formatSelection) {
-    start = formatSelection.start;
-    end = formatSelection.end;
-  }
-  if (start == null || end == null) return;
-  start = Math.max(0, Math.min(start, value.length));
-  end = Math.max(start, Math.min(end, value.length));
-  const markers = { bold: "**", italic: "*", strike: "~~", code: "`" };
-
-  if (start === end) {
-    if (!insertAtCursor) return;
-    if (kind === "link") {
-      const insertion = "[text](https://)";
-      body.value = value.slice(0, start) + insertion + value.slice(end);
-      body.focus({ preventScroll: true });
-      body.setSelectionRange(start + 1, start + 5);
-      body.dispatchEvent(new Event("input", { bubbles: true }));
-      scheduleFormatToolbar();
-      return;
+function handleRichKeydown(event) {
+  if (!editor || editor.mode !== "rich") return;
+  const body = event.target.closest?.("#editor-body");
+  if (!body) return;
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === " " && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    const selectionData = richSelectionIn(body);
+    if (!selectionData || !selectionData.range.collapsed) return;
+    if (applyRichBlockSpace(body, selectionData.range) || applyRichInlineSpace(body, selectionData.range)) {
+      event.preventDefault();
+      richAfterEdit();
     }
-    const marker = markers[kind];
-    if (!marker) return;
-    body.value = value.slice(0, start) + marker + marker + value.slice(end);
-    body.focus({ preventScroll: true });
-    body.setSelectionRange(start + marker.length, start + marker.length);
-    body.dispatchEvent(new Event("input", { bubbles: true }));
-    scheduleFormatToolbar();
     return;
   }
-
-  const selected = value.slice(start, end);
-
-  if (kind === "link") {
-    const replacement = `[${selected}](https://)`;
-    body.value = value.slice(0, start) + replacement + value.slice(end);
-    const urlStart = start + selected.length + 3;
-    const urlEnd = urlStart + "https://".length;
-    body.focus({ preventScroll: true });
-    body.setSelectionRange(urlStart, urlEnd);
-    body.dispatchEvent(new Event("input", { bubbles: true }));
-    scheduleFormatToolbar();
-    return;
+  if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    const selectionData = richSelectionIn(body);
+    if (!selectionData || !selectionData.range.collapsed) return;
+    const item = selectionData.range.startContainer.parentElement?.closest("ul.rich-checklist > li");
+    if (item && !(item.textContent || "").replace(/\u200b/g, "").trim()) {
+      event.preventDefault();
+      const list = item.parentElement;
+      const paragraph = document.createElement("p");
+      paragraph.innerHTML = "<br>";
+      list.after(paragraph);
+      item.remove();
+      if (!list.querySelector("li")) list.remove();
+      richSetCaret(paragraph, 0);
+      richAfterEdit();
+    }
   }
-
-  const marker = markers[kind];
-  if (!marker) return;
-
-  let lead = 0;
-  while (lead < selected.length && /\s/.test(selected[lead])) lead += 1;
-  let trail = 0;
-  while (trail < selected.length - lead && /\s/.test(selected[selected.length - 1 - trail])) trail += 1;
-  const core = selected.slice(lead, selected.length - trail);
-  if (!core) return;
-  const coreStart = start + lead;
-  const coreEnd = end - trail;
-
-  let nextValue;
-  let nextStart;
-  let nextEnd;
-  if (core.length > marker.length * 2 && core.startsWith(marker) && core.endsWith(marker)) {
-    const inner = core.slice(marker.length, -marker.length);
-    nextValue = value.slice(0, coreStart) + inner + value.slice(coreEnd);
-    nextStart = coreStart;
-    nextEnd = coreStart + inner.length;
-  } else if (isWrappedByMarker(value, coreStart, coreEnd, marker)) {
-    nextValue = value.slice(0, coreStart - marker.length) + core + value.slice(coreEnd + marker.length);
-    nextStart = coreStart - marker.length;
-    nextEnd = coreEnd - marker.length;
-  } else {
-    nextValue = value.slice(0, coreStart) + marker + core + marker + value.slice(coreEnd);
-    nextStart = coreStart + marker.length;
-    nextEnd = coreEnd + marker.length;
-  }
-  body.value = nextValue;
-  body.focus({ preventScroll: true });
-  body.setSelectionRange(nextStart, nextEnd);
-  body.dispatchEvent(new Event("input", { bubbles: true }));
-  scheduleFormatToolbar();
 }
 
 function openEditor(id, { isNew = false } = {}) {
@@ -1353,16 +1808,23 @@ function openEditor(id, { isNew = false } = {}) {
   if (!note) return;
   clearTimeout(draftTimer);
   draftTimer = null;
-  editor = { id, isNew, mode: "write", draft: draftFromNote(note), seenStamp: note.client_updated };
+  editor = { id, isNew, mode: "rich", draft: draftFromNote(note), seenStamp: note.client_updated };
   renderEditor({ focus: isNew ? "title" : null });
 }
 
 function syncDraftFromInputs() {
   if (!editor) return;
   const title = $("editor-title");
+  const description = $("editor-description");
+  const tags = $("editor-tags");
   const body = $("editor-body");
   if (title) editor.draft.title = title.value;
-  if (body) editor.draft.body = body.value;
+  if (description) editor.draft.description = description.value;
+  if (tags) editor.draft.tags = normalizeTags(tags.value);
+  if (body) {
+    editor.draft.body = sanitizeRichHtml(body.innerHTML);
+    refreshRichPlaceholder(body);
+  }
   for (const input of dom.editorRoot.querySelectorAll(".edit-item-input")) {
     const index = Number(input.dataset.index);
     if (editor.draft.items[index]) editor.draft.items[index].text = input.value;
@@ -1394,7 +1856,10 @@ function commitDraftNow({ prune = false } = {}) {
   const next = {
     tab: draft.tab,
     title: draft.title,
+    description: draft.description,
+    tags: normalizeTags(draft.tags),
     body: draft.body,
+    body_format: "html",
     items: draft.tab === "tasks" ? cloneItems(draft.items) : [],
     done: draft.tab === "tasks" && draft.items.length === 0 ? !!draft.done : false,
   };
@@ -1402,11 +1867,14 @@ function commitDraftNow({ prune = false } = {}) {
 
   note.tab = next.tab;
   note.title = next.title;
+  note.description = next.description;
+  note.tags = next.tags;
   note.body = next.body;
+  note.body_format = next.body_format;
   note.items = next.items;
   note.done = next.done;
   note.client_updated = nextStamp(note);
-  editor.draft = { ...next, items: cloneItems(next.items) };
+  editor.draft = { ...next, tags: [...next.tags], items: cloneItems(next.items) };
   editor.seenStamp = note.client_updated;
   // The DOM still holds the user's text; only the tracked draft is refreshed.
   enqueueUpdate(session, note);
@@ -1418,7 +1886,6 @@ function closeEditorDom() {
   clearTimeout(draftTimer);
   draftTimer = null;
   editor = null;
-  hideFormatToolbar();
   dom.editorRoot.innerHTML = "";
   document.body.classList.remove("editor-open");
 }
@@ -1451,9 +1918,8 @@ function deleteFromEditor() {
 function toggleEditorMode() {
   if (!editor) return;
   syncDraftFromInputs();
-  editor.mode = editor.mode === "preview" ? "write" : "preview";
-  hideFormatToolbar();
-  renderEditor({ focus: editor.mode === "write" ? "body" : null });
+  editor.mode = editor.mode === "markdown" ? "rich" : "markdown";
+  renderEditor({ focus: editor.mode === "rich" ? "body" : null });
 }
 
 function switchEditorTab(tab) {
@@ -1574,7 +2040,10 @@ async function flushQueue(s) {
                 : {
                     tab: mutation.payload.tab,
                     title: mutation.payload.title,
+                    description: mutation.payload.description || "",
+                    tags: normalizeTags(mutation.payload.tags),
                     body: mutation.payload.body,
+                    body_format: mutation.payload.body_format === "html" ? "html" : "markdown",
                     items: cleanItems(mutation.payload.items),
                     done: !!mutation.payload.done,
                     client_updated: mutation.payload.client_updated,
@@ -2061,7 +2530,10 @@ function exportJson() {
       owner: note.owner,
       tab: note.tab,
       title: note.title,
+      description: note.description,
+      tags: normalizeTags(note.tags),
       body: note.body,
+      body_format: note.body_format === "html" ? "html" : "markdown",
       items: cloneItems(note.items),
       done: !!note.done,
       client_updated: note.client_updated,
@@ -2142,6 +2614,7 @@ function setSearchOpen(open) {
 function setActiveTab(tab) {
   if (!TABS.includes(tab) || ui.tab === tab) return;
   ui.tab = tab;
+  ui.tag = null;
   savePrefs();
   renderChrome();
   renderView();
@@ -2188,6 +2661,13 @@ function bindEvents() {
   dom.viewToggle.addEventListener("click", (event) => {
     const button = event.target.closest(".view-toggle-btn");
     if (button) setLayout(button.dataset.layout);
+  });
+
+  dom.tagFilters.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-filter-tag]");
+    if (!button) return;
+    ui.tag = button.dataset.filterTag || null;
+    renderView();
   });
 
   dom.accountBtn.addEventListener("click", () => {
@@ -2323,8 +2803,24 @@ function bindEvents() {
     }
     const formatButton = event.target.closest("[data-format]");
     if (formatButton) {
-      applyFormat(formatButton.dataset.format, { insertAtCursor: true });
+      applyFormat(formatButton.dataset.format);
       return;
+    }
+    if (editor.mode === "rich") {
+      const checklistItem = event.target.closest?.("ul.rich-checklist > li");
+      if (checklistItem && !event.target.closest("a, img, video, iframe")) {
+        const rect = checklistItem.getBoundingClientRect();
+        const selection = window.getSelection();
+        if (event.clientX - rect.left <= 30 && (!selection || selection.isCollapsed)) {
+          event.preventDefault();
+          checklistItem.setAttribute(
+            "data-checked",
+            checklistItem.getAttribute("data-checked") === "true" ? "false" : "true",
+          );
+          richAfterEdit();
+          return;
+        }
+      }
     }
     const actionButton = event.target.closest("[data-action]");
     if (!actionButton) return;
@@ -2373,16 +2869,30 @@ function bindEvents() {
     if (target.id === "editor-title") {
       editor.draft.title = target.value;
       scheduleDraftSave();
+    } else if (target.id === "editor-description") {
+      editor.draft.description = target.value;
+      scheduleDraftSave();
+    } else if (target.id === "editor-tags") {
+      editor.draft.tags = normalizeTags(target.value);
+      scheduleDraftSave();
     } else if (target.id === "editor-body") {
-      editor.draft.body = target.value;
-      autoGrowBody();
-      scheduleFormatToolbar();
+      normalizeRichChecklistItems(target);
+      refreshRichPlaceholder(target);
       scheduleDraftSave();
     } else if (target.classList.contains("edit-item-input")) {
       const index = Number(target.dataset.index);
       if (editor.draft.items[index]) editor.draft.items[index].text = target.value;
       scheduleDraftSave();
     }
+  });
+
+  dom.editorRoot.addEventListener("paste", (event) => {
+    if (!editor || editor.mode !== "rich" || event.target.id !== "editor-body") return;
+    const text = event.clipboardData?.getData("text/plain");
+    if (!text) return;
+    event.preventDefault();
+    document.execCommand("insertText", false, text);
+    richAfterEdit();
   });
 
   dom.editorRoot.addEventListener("keydown", (event) => {
@@ -2400,81 +2910,25 @@ function bindEvents() {
         return;
       }
     }
-    if (event.key === "Enter" && event.target.id === "editor-title") {
+    if (event.target.id === "editor-body") {
+      handleRichKeydown(event);
+      return;
+    }
+    if (
+      event.key === "Enter" &&
+      (event.target.id === "editor-title" || event.target.id === "editor-description" || event.target.id === "editor-tags")
+    ) {
       event.preventDefault();
       event.target.blur();
     }
   });
 
-  for (const eventName of ["select", "mouseup", "touchend", "keyup", "focusin"]) {
-    dom.editorRoot.addEventListener(eventName, scheduleFormatToolbar, true);
-  }
-
-  dom.editorRoot.addEventListener("focusout", (event) => {
-    if (event.target?.id !== "editor-body") return;
-    setTimeout(() => {
-      if (dom.formatToolbar?.contains(document.activeElement)) return;
-      hideFormatToolbar();
-    }, 0);
-  });
-
-  if (dom.formatToolbar) {
-    dom.formatToolbar.addEventListener("pointerdown", (event) => {
-      if (event.target.closest("[data-format]")) event.preventDefault();
-    });
-    dom.formatToolbar.addEventListener("mousedown", (event) => {
-      if (event.target.closest("[data-format]")) event.preventDefault();
-    });
-    dom.formatToolbar.addEventListener("click", (event) => {
-      const button = event.target.closest("[data-format]");
-      if (!button) return;
-      applyFormat(button.dataset.format);
-    });
-    dom.formatToolbar.addEventListener("focusout", () => {
-      setTimeout(() => {
-        if (dom.formatToolbar.contains(document.activeElement)) return;
-        hideFormatToolbar();
-      }, 0);
-    });
-  }
-
-  document.addEventListener("selectionchange", scheduleFormatToolbar);
-
-  const beginPointerSelection = (event) => {
-    if (!event.target?.closest?.("#editor-body")) return;
-    formatSelecting = true;
-    hideFormatToolbar();
-  };
-  const endPointerSelection = () => {
-    if (!formatSelecting) return;
-    formatSelecting = false;
-    scheduleFormatToolbar();
-  };
-  window.addEventListener("pointerdown", beginPointerSelection, true);
-  window.addEventListener("pointerup", endPointerSelection, true);
-  window.addEventListener("pointercancel", endPointerSelection, true);
-  window.addEventListener("mousedown", beginPointerSelection, true);
-  window.addEventListener("mouseup", endPointerSelection, true);
-  window.addEventListener("touchstart", beginPointerSelection, { capture: true, passive: true });
-  window.addEventListener("touchend", endPointerSelection, { capture: true, passive: true });
-  window.addEventListener("touchcancel", endPointerSelection, { capture: true, passive: true });
-
-  window.addEventListener("resize", () => {
-    if (dom.formatToolbar && !dom.formatToolbar.hidden) scheduleFormatToolbar();
-  });
   syncKeyboardInset();
   window.addEventListener("resize", syncKeyboardInset);
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", syncKeyboardInset);
     window.visualViewport.addEventListener("scroll", syncKeyboardInset);
   }
-  window.addEventListener(
-    "scroll",
-    () => {
-      if (dom.formatToolbar && !dom.formatToolbar.hidden) hideFormatToolbar();
-    },
-    true,
-  );
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;

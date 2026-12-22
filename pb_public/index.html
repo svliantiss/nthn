@@ -160,18 +160,17 @@
         </header>
 
         <nav class="tab-row" role="tablist" aria-label="Note lists">
-          <button class="tab" type="button" role="tab" id="tab-personal" data-tab="personal" aria-selected="true" aria-controls="view">
-            Personal
-          </button>
-          <button class="tab" type="button" role="tab" id="tab-work" data-tab="work" aria-selected="false" aria-controls="view">
-            Work
+          <button class="tab" type="button" role="tab" id="tab-notes" data-tab="notes" aria-selected="true" aria-controls="view">
+            Notes
           </button>
           <button class="tab" type="button" role="tab" id="tab-tasks" data-tab="tasks" aria-selected="false" aria-controls="view">
             Tasks
           </button>
         </nav>
 
-        <main id="view" class="view" role="tabpanel" aria-labelledby="tab-personal"></main>
+        <div id="tag-filters" class="tag-filters" role="group" aria-label="Filter by tag" hidden></div>
+
+        <main id="view" class="view" role="tabpanel" aria-labelledby="tab-notes"></main>
 
       </div>
 
@@ -180,26 +179,6 @@
           <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
         </svg>
       </button>
-
-      <div id="format-toolbar" class="format-toolbar" role="toolbar" aria-label="Text formatting" hidden>
-        <button class="format-btn" type="button" data-format="bold" aria-label="Bold" title="Bold">
-          <span class="format-glyph" aria-hidden="true">B</span>
-        </button>
-        <button class="format-btn" type="button" data-format="italic" aria-label="Italic" title="Italic">
-          <span class="format-glyph" aria-hidden="true">I</span>
-        </button>
-        <button class="format-btn" type="button" data-format="strike" aria-label="Strikethrough" title="Strikethrough">
-          <span class="format-glyph" aria-hidden="true">S</span>
-        </button>
-        <button class="format-btn" type="button" data-format="code" aria-label="Inline code" title="Inline code">
-          <span class="format-code" aria-hidden="true">&lt;/&gt;</span>
-        </button>
-        <button class="format-btn" type="button" data-format="link" aria-label="Add link" title="Add link">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M10.2 13.8a4 4 0 0 0 5.7 0l2.5-2.5a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.8 10.2a4 4 0 0 0-5.7 0l-2.5 2.5a4 4 0 0 0 5.7 5.7l1.2-1.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-          </svg>
-        </button>
-      </div>
 
       <div id="editor-root"></div>
 
