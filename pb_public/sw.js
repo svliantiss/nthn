@@ -1,6 +1,6 @@
 /* Offline shell for the notes PWA. API and admin routes are never cached. */
 
-const CACHE_VERSION = "notes-shell-v9";
+const CACHE_VERSION = "notes-shell-v10";
 const SHELL = [
   "./",
   "./index.html",
@@ -9,11 +9,11 @@ const SHELL = [
   "./manifest.webmanifest",
   "./vendor/pocketbase.es.mjs",
   "./vendor/idb-keyval.js",
-  "./icons/apple-touch-icon.png",
-  "./icons/icon-192.png",
-  "./icons/icon-512.png",
-  "./icons/icon-maskable-512.png",
-  "./icons/favicon.svg",
+  "./icons/apple-touch-icon.png?v=2",
+  "./icons/icon-192.png?v=2",
+  "./icons/icon-512.png?v=2",
+  "./icons/icon-maskable-512.png?v=2",
+  "./icons/favicon.svg?v=2",
 ];
 
 self.addEventListener("install", (event) => {
