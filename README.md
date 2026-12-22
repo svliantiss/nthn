@@ -9,6 +9,8 @@ A minimal offline-first notes and tasks PWA served by PocketBase.
 It works as a website, an iOS Home Screen app, a macOS Safari "Add to Dock" app, or inside a
 [Pake](https://github.com/tw93/Pake) wrapper.
 
+For agent handoff and implementation details, see [HANDOFF.md](HANDOFF.md).
+
 ## What it does
 
 - **Notes** and **Tasks** are the two home views. Notes sit in a card grid or a compact list; the
