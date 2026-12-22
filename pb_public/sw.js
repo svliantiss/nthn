@@ -1,6 +1,6 @@
 /* Offline shell for the notes PWA. API and admin routes are never cached. */
 
-const CACHE_VERSION = "notes-shell-v5";
+const CACHE_VERSION = "notes-shell-v6";
 const SHELL = [
   "./",
   "./index.html",

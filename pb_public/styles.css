@@ -253,6 +253,15 @@ textarea:focus-visible {
   margin-bottom: 18px;
 }
 
+.topbar.is-searching {
+  gap: 8px;
+}
+
+.topbar.is-searching .brand,
+.topbar.is-searching .view-toggle {
+  display: none;
+}
+
 .brand {
   margin: 0;
   font-family: var(--sans);
@@ -367,15 +376,17 @@ textarea:focus-visible {
 .search-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 52px;
-  margin-bottom: 14px;
-  padding: 0 12px 0 15px;
+  flex: 1 1 auto;
+  gap: 9px;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 8px 0 14px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: 999px;
   background: var(--surface);
   color: var(--muted);
-  animation: fade-down 160ms ease-out;
+  animation: fade-down 140ms ease-out;
 }
 
 .search-bar:focus-within {
@@ -389,7 +400,7 @@ textarea:focus-visible {
 .search-bar input {
   flex: 1 1 auto;
   min-width: 0;
-  height: 50px;
+  height: 42px;
   padding: 0;
   border: 0;
   outline: none;
@@ -423,6 +434,37 @@ textarea:focus-visible {
   border-radius: 50%;
   background: #202020;
   color: var(--white);
+}
+
+.search-cancel-label {
+  display: none;
+}
+
+#search-toggle[aria-pressed="true"] .search-open-icon {
+  display: none;
+}
+
+#search-toggle[aria-pressed="true"] {
+  width: auto;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted-strong);
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+#search-toggle[aria-pressed="true"] .search-cancel-label {
+  display: inline;
+}
+
+@media (hover: hover) {
+  #search-toggle[aria-pressed="true"]:hover {
+    color: var(--white);
+  }
 }
 
 .tab-row {

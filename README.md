@@ -20,7 +20,7 @@ It works as a website, an iOS Home Screen app, a macOS Safari "Add to Dock" app,
   show a compact formatting toolbar (bold, italic, strikethrough, inline code, link).
 - **Images and video embeds** in the rendered note preview: Markdown images, YouTube and Vimeo
   links, and direct video URLs. The eye button toggles between Markdown source and the preview.
-- **Search** filters titles, bodies and checklist items across the current tab.
+- **Search** opens in the header and filters titles, bodies and checklist items across the current tab.
 - Dark, monochrome, system-font UI. No web fonts or third-party CDN requests.
 - **Export JSON** in the footer downloads all notes currently on the device (works offline).
 - Local cache and offline queue in IndexedDB, sync to PocketBase when online, and realtime updates

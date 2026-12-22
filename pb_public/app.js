@@ -26,6 +26,7 @@ const dom = {
   signinSubmit: $("signin-submit"),
   signinOffline: $("signin-offline"),
   appShell: $("app-shell"),
+  topbar: document.querySelector(".topbar"),
   searchToggle: $("search-toggle"),
   searchBar: $("search-bar"),
   searchInput: $("search-input"),
@@ -1994,6 +1995,8 @@ function setSearchOpen(open) {
   ui.searchOpen = open;
   dom.searchBar.hidden = !open;
   dom.searchToggle.setAttribute("aria-pressed", open ? "true" : "false");
+  dom.topbar.classList.toggle("is-searching", open);
+  dom.searchToggle.setAttribute("aria-label", open ? "Close search" : "Search notes and tasks");
   if (open) {
     dom.searchInput.focus();
     return;
