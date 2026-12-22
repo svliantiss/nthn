@@ -33,14 +33,22 @@ const dom = {
   searchClear: $("search-clear"),
   viewToggle: $("view-toggle"),
   viewToggleBtns: Array.from(document.querySelectorAll(".view-toggle-btn")),
+  accountWrap: $("account-menu-wrap"),
+  accountBtn: $("account-btn"),
+  accountMenu: $("account-menu"),
+  accountEmail: $("account-email"),
   tabs: Array.from(document.querySelectorAll(".tab")),
   view: $("view"),
   fab: $("fab"),
-  footer: document.querySelector(".footer"),
+  settingsBtn: $("settings-btn"),
   exportBtn: $("export-btn"),
   signoutBtn: $("signout-btn"),
   editorRoot: $("editor-root"),
   formatToolbar: $("format-toolbar"),
+  settingsRoot: $("settings-root"),
+  settingsClose: $("settings-close"),
+  settingsEmail: $("settings-email"),
+  settingsLayoutBtns: Array.from(document.querySelectorAll("[data-settings-layout]")),
 };
 
 const escapeHtml = (value) =>
@@ -1826,6 +1834,8 @@ function teardownSession() {
     if (old) commitDraftNow();
     closeEditorDom();
   }
+  setAccountMenuOpen(false);
+  setSettingsOpen(false);
   sessionSeq += 1;
   if (old) {
     clearRealtime(old);
@@ -1991,6 +2001,46 @@ function exportJson() {
 /* UI events                                                           */
 /* ------------------------------------------------------------------ */
 
+function accountMenuItems() {
+  return Array.from(dom.accountMenu.querySelectorAll('[role="menuitem"]'));
+}
+
+function setAccountMenuOpen(open, { focus = null, restoreFocus = false } = {}) {
+  if (!open) {
+    dom.accountMenu.hidden = true;
+    dom.accountBtn.setAttribute("aria-expanded", "false");
+    if (restoreFocus) dom.accountBtn.focus({ preventScroll: true });
+    return;
+  }
+  dom.accountEmail.textContent = authUser()?.email || "Signed in";
+  dom.accountMenu.hidden = false;
+  dom.accountBtn.setAttribute("aria-expanded", "true");
+  const items = accountMenuItems();
+  if (focus === "first") items[0]?.focus({ preventScroll: true });
+  else if (focus === "last") items[items.length - 1]?.focus({ preventScroll: true });
+}
+
+function syncSettingsControls() {
+  dom.settingsEmail.textContent = authUser()?.email || "Signed in";
+  for (const button of dom.settingsLayoutBtns) {
+    button.setAttribute("aria-pressed", button.dataset.settingsLayout === ui.layout ? "true" : "false");
+  }
+}
+
+function setSettingsOpen(open, { restoreFocus = false } = {}) {
+  if (open) {
+    setAccountMenuOpen(false);
+    syncSettingsControls();
+  }
+  dom.settingsRoot.hidden = !open;
+  document.body.classList.toggle("settings-open", open);
+  if (open) {
+    dom.settingsClose.focus({ preventScroll: true });
+  } else if (restoreFocus) {
+    dom.accountBtn.focus({ preventScroll: true });
+  }
+}
+
 function setSearchOpen(open) {
   ui.searchOpen = open;
   dom.searchBar.hidden = !open;
@@ -1998,6 +2048,7 @@ function setSearchOpen(open) {
   dom.topbar.classList.toggle("is-searching", open);
   dom.searchToggle.setAttribute("aria-label", open ? "Close search" : "Search notes and tasks");
   if (open) {
+    setAccountMenuOpen(false);
     dom.searchInput.focus();
     return;
   }
@@ -2058,6 +2109,73 @@ function bindEvents() {
     if (button) setLayout(button.dataset.layout);
   });
 
+  dom.accountBtn.addEventListener("click", () => {
+    const willOpen = dom.accountMenu.hidden;
+    setAccountMenuOpen(willOpen, { focus: willOpen ? "first" : null, restoreFocus: !willOpen });
+  });
+  dom.accountBtn.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    setAccountMenuOpen(true, { focus: event.key === "ArrowDown" ? "first" : "last" });
+  });
+  dom.accountMenu.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setAccountMenuOpen(false, { restoreFocus: true });
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const items = accountMenuItems();
+    if (!items.length) return;
+    event.preventDefault();
+    const current = items.indexOf(document.activeElement);
+    let next;
+    if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = items.length - 1;
+    else if (event.key === "ArrowDown") next = current < 0 ? 0 : (current + 1) % items.length;
+    else next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+    items[next].focus();
+  });
+  dom.accountWrap.addEventListener("focusout", () => {
+    setTimeout(() => {
+      if (dom.accountMenu.hidden || dom.accountWrap.contains(document.activeElement)) return;
+      setAccountMenuOpen(false);
+    }, 0);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (dom.accountMenu.hidden || dom.accountWrap.contains(event.target)) return;
+    setAccountMenuOpen(false);
+  });
+  dom.settingsBtn.addEventListener("click", () => {
+    setAccountMenuOpen(false);
+    setSettingsOpen(true);
+  });
+  dom.settingsRoot.addEventListener("click", (event) => {
+    if (event.target.closest("#settings-close, .settings-scrim")) {
+      setSettingsOpen(false, { restoreFocus: true });
+      return;
+    }
+    const layoutButton = event.target.closest("[data-settings-layout]");
+    if (!layoutButton) return;
+    setLayout(layoutButton.dataset.settingsLayout);
+    syncSettingsControls();
+  });
+  dom.settingsRoot.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab") return;
+    const focusables = Array.from(dom.settingsRoot.querySelectorAll("button:not(:disabled)"));
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+
   dom.tabs.forEach((button, index) => {
     button.addEventListener("click", () => setActiveTab(button.dataset.tab));
     button.addEventListener("keydown", (event) => {
@@ -2094,8 +2212,14 @@ function bindEvents() {
   });
 
   dom.fab.addEventListener("click", createNote);
-  dom.exportBtn.addEventListener("click", exportJson);
-  dom.signoutBtn.addEventListener("click", signOut);
+  dom.exportBtn.addEventListener("click", () => {
+    setAccountMenuOpen(false, { restoreFocus: true });
+    exportJson();
+  });
+  dom.signoutBtn.addEventListener("click", () => {
+    setAccountMenuOpen(false, { restoreFocus: true });
+    signOut();
+  });
 
   dom.editorRoot.addEventListener("click", (event) => {
     if (!editor) return;
@@ -2253,7 +2377,13 @@ function bindEvents() {
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    if (editor) {
+    if (!dom.settingsRoot.hidden) {
+      event.preventDefault();
+      setSettingsOpen(false, { restoreFocus: true });
+    } else if (!dom.accountMenu.hidden) {
+      event.preventDefault();
+      setAccountMenuOpen(false, { restoreFocus: true });
+    } else if (editor) {
       event.preventDefault();
       closeEditor();
     } else if (ui.searchOpen) {

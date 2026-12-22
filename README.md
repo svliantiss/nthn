@@ -22,7 +22,8 @@ It works as a website, an iOS Home Screen app, a macOS Safari "Add to Dock" app,
   links, and direct video URLs. The eye button toggles between Markdown source and the preview.
 - **Search** opens in the header and filters titles, bodies and checklist items across the current tab.
 - Dark, monochrome, system-font UI. No web fonts or third-party CDN requests.
-- **Export JSON** in the footer downloads all notes currently on the device (works offline).
+- **Account menu** in the header: **Settings** (signed-in email and note layout), **Export JSON**
+  (downloads all notes currently on the device; works offline), and **Sign out**.
 - Local cache and offline queue in IndexedDB, sync to PocketBase when online, and realtime updates
   between open devices.
 

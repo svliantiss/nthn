@@ -46,7 +46,8 @@ body {
   overscroll-behavior-y: none;
 }
 
-body.editor-open {
+body.editor-open,
+body.settings-open {
   overflow: hidden;
 }
 
@@ -258,7 +259,8 @@ textarea:focus-visible {
 }
 
 .topbar.is-searching .brand,
-.topbar.is-searching .view-toggle {
+.topbar.is-searching .view-toggle,
+.topbar.is-searching .account-menu-wrap {
   display: none;
 }
 
@@ -949,44 +951,176 @@ textarea:focus-visible {
   }
 }
 
-.footer {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  margin-top: 34px;
-  padding-top: 6px;
+.account-menu-wrap {
+  position: relative;
+  flex: 0 0 auto;
 }
 
-.footer-btn {
-  min-height: 36px;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: #707070;
+.account-menu {
+  position: absolute;
+  top: calc(100% + 9px);
+  right: 0;
+  z-index: 60;
+  width: min(212px, calc(100vw - 32px));
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: var(--surface-raised);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65);
+  animation: fade-down 140ms ease-out;
+}
+
+.account-menu-email {
+  margin: 0;
+  padding: 8px 10px 7px;
+  overflow: hidden;
+  color: var(--muted);
   font-size: 12.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-menu-sep {
+  height: 1px;
+  margin: 2px 6px 5px;
+  background: var(--line);
+}
+
+.account-menu-item {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--white);
+  font-size: 14px;
   font-weight: 550;
   line-height: 1.2;
-  transition: color 140ms ease, background-color 140ms ease;
+  text-align: left;
+  transition: background-color 120ms ease;
 }
 
-.footer-btn:active {
-  background: #141414;
-  color: var(--white);
+.account-menu-item:active {
+  background: #1f1f1f;
 }
 
-.footer-btn:focus-visible {
-  outline-offset: 0;
-}
-
-.footer-dot {
-  color: #3a3a3a;
-  font-size: 12px;
+.account-menu-item:focus-visible {
+  outline-offset: -2px;
 }
 
 @media (hover: hover) {
-  .footer-btn:hover {
+  .account-menu-item:hover {
+    background: #1d1d1d;
+  }
+}
+
+/* ------------------------------------------------------------------
+   Settings dialog
+   ------------------------------------------------------------------ */
+
+.settings-root {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.settings-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.settings-panel {
+  position: relative;
+  width: min(100%, 360px);
+  padding: 18px 20px 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.8);
+  animation: settings-in 160ms ease-out;
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.settings-title {
+  margin: 0;
+  color: var(--white);
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.settings-section + .settings-section {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.settings-label {
+  margin: 0 0 7px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.14em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.settings-value {
+  margin: 0;
+  color: var(--white);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.settings-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.settings-pill {
+  min-height: 34px;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-strong);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.settings-pill[aria-pressed="true"] {
+  background: var(--white);
+  color: #000000;
+}
+
+.settings-pill:focus-visible {
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .settings-pill[aria-pressed="false"]:hover {
     color: var(--white);
   }
 }
@@ -1624,6 +1758,17 @@ textarea:focus-visible {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes settings-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
