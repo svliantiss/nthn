@@ -19,6 +19,8 @@ It works as a website, an iOS Home Screen app, a macOS Safari "Add to Dock" app,
 - Tap the **+** button to add a note or task. Edits save as you type. The trash button deletes.
 - **Markdown formatting and links** in note bodies and task context. Select text in the editor to
   show a compact formatting toolbar (bold, italic, strikethrough, inline code, link).
+- **Editor toolbar** floats above the keyboard while writing with the Markdown formatting buttons;
+  in Tasks it becomes a one-tap **Add item** checklist button.
 - **Images and video embeds** in the rendered note preview: Markdown images, YouTube and Vimeo
   links, and direct video URLs. The eye button toggles between Markdown source and the preview.
 - **Search** opens in the header and filters titles, bodies and checklist items across the current tab.

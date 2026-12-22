@@ -60,6 +60,9 @@ const CHECK_SVG =
 const CHECK_SVG_SMALL =
   '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="m6 12.5 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
+const CHECKLIST_ICON_SVG =
+  '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="6" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="6" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M11.5 7h7.5M11.5 17h7.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+
 const PLUS_SVG =
   '<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
@@ -985,11 +988,45 @@ function editorTaskHtml(draft) {
   </div>`;
 }
 
+function editorAccessoryHtml(draft) {
+  if (draft.tab === "tasks") {
+    return `<div class="editor-accessory">
+      <div class="editor-accessory-bar" role="toolbar" aria-label="Checklist">
+        <button class="accessory-add" type="button" data-action="editor-add-item" aria-label="Add checklist item">
+          ${CHECKLIST_ICON_SVG}<span>Add item</span>
+        </button>
+      </div>
+    </div>`;
+  }
+  return `<div class="editor-accessory">
+    <div class="editor-accessory-bar" role="toolbar" aria-label="Text formatting">
+      <button class="format-btn" type="button" data-format="bold" aria-label="Bold" title="Bold">
+        <span class="format-glyph" aria-hidden="true">B</span>
+      </button>
+      <button class="format-btn" type="button" data-format="italic" aria-label="Italic" title="Italic">
+        <span class="format-glyph" aria-hidden="true">I</span>
+      </button>
+      <button class="format-btn" type="button" data-format="strike" aria-label="Strikethrough" title="Strikethrough">
+        <span class="format-glyph" aria-hidden="true">S</span>
+      </button>
+      <button class="format-btn" type="button" data-format="code" aria-label="Inline code" title="Inline code">
+        <span class="format-code" aria-hidden="true">&lt;/&gt;</span>
+      </button>
+      <button class="format-btn" type="button" data-format="link" aria-label="Add link" title="Add link">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M10.2 13.8a4 4 0 0 0 5.7 0l2.5-2.5a4 4 0 0 0-5.7-5.7l-1.2 1.2M13.8 10.2a4 4 0 0 0-5.7 0l-2.5 2.5a4 4 0 0 0 5.7 5.7l1.2-1.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+  </div>`;
+}
+
 function renderEditor({ focus = null } = {}) {
   if (!editor) return;
   hideFormatToolbar();
   const draft = editor.draft;
   const isPreview = editor.mode === "preview";
+  const hasAccessory = !isPreview;
   const tabButtons = TABS.map(
     (tab) =>
       `<button class="editor-tab" type="button" data-editor-tab="${tab}" aria-pressed="${draft.tab === tab}">${TAB_LABELS[tab]}</button>`,
@@ -1003,7 +1040,8 @@ function renderEditor({ focus = null } = {}) {
       }</div>`
     : `<textarea class="editor-body" id="editor-body" placeholder="${bodyPlaceholder}" aria-label="Body" spellcheck="true">${escapeHtml(draft.body)}</textarea>`;
 
-  dom.editorRoot.innerHTML = `<div class="editor${draft.tab === "tasks" ? " task-mode" : ""}" role="dialog" aria-modal="true" aria-label="Edit ${editorKind(draft).toLowerCase()}">
+  const isEntering = !dom.editorRoot.querySelector(".editor");
+  dom.editorRoot.innerHTML = `<div class="editor${draft.tab === "tasks" ? " task-mode" : ""}${hasAccessory ? " has-accessory" : ""}${isEntering ? " is-entering" : ""}" role="dialog" aria-modal="true" aria-label="Edit ${editorKind(draft).toLowerCase()}">
     <div class="editor-inner">
       <div class="editor-top">
         <button class="icon-btn" type="button" id="editor-close" aria-label="Close editor">
@@ -1029,10 +1067,13 @@ function renderEditor({ focus = null } = {}) {
           : '<p class="editor-hint">Markdown · <code>![alt](image-url)</code> for images · a YouTube, Vimeo or video URL on its own line embeds.</p>'
       }
     </div>
+    ${hasAccessory ? editorAccessoryHtml(draft) : ""}
   </div>`;
 
   document.body.classList.add("editor-open");
   autoGrowBody();
+  syncKeyboardInset();
+  syncEditorAccessory();
 
   if (!focus) return;
   const target =
@@ -1059,6 +1100,7 @@ function renderEditor({ focus = null } = {}) {
       }
     }
   }
+  syncEditorAccessory();
 }
 
 function autoGrowBody() {
@@ -1066,6 +1108,24 @@ function autoGrowBody() {
   if (!element) return;
   element.style.height = "auto";
   element.style.height = `${element.scrollHeight}px`;
+}
+
+function syncKeyboardInset() {
+  const viewport = window.visualViewport;
+  const inset = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+  document.documentElement.style.setProperty("--keyboard-inset", `${Math.round(inset)}px`);
+  document.documentElement.classList.toggle("keyboard-open", inset > 80);
+}
+
+function syncEditorAccessory() {
+  const accessory = dom.editorRoot.querySelector(".editor-accessory");
+  if (!accessory) return;
+  if (!accessory.querySelector("[data-format]")) {
+    accessory.hidden = false;
+    return;
+  }
+  const active = document.activeElement;
+  accessory.hidden = !(active && (active.id === "editor-body" || accessory.contains(active)));
 }
 
 function hideFormatToolbar() {
@@ -1201,7 +1261,7 @@ function isWrappedByMarker(value, start, end, marker) {
   return true;
 }
 
-function applyFormat(kind) {
+function applyFormat(kind, { insertAtCursor = false } = {}) {
   if (!editor) return;
   const body = $("editor-body");
   if (!body || editor.mode === "preview") return;
@@ -1212,10 +1272,32 @@ function applyFormat(kind) {
     start = formatSelection.start;
     end = formatSelection.end;
   }
-  if (start == null || end == null || start === end) return;
+  if (start == null || end == null) return;
   start = Math.max(0, Math.min(start, value.length));
   end = Math.max(start, Math.min(end, value.length));
-  if (start === end) return;
+  const markers = { bold: "**", italic: "*", strike: "~~", code: "`" };
+
+  if (start === end) {
+    if (!insertAtCursor) return;
+    if (kind === "link") {
+      const insertion = "[text](https://)";
+      body.value = value.slice(0, start) + insertion + value.slice(end);
+      body.focus({ preventScroll: true });
+      body.setSelectionRange(start + 1, start + 5);
+      body.dispatchEvent(new Event("input", { bubbles: true }));
+      scheduleFormatToolbar();
+      return;
+    }
+    const marker = markers[kind];
+    if (!marker) return;
+    body.value = value.slice(0, start) + marker + marker + value.slice(end);
+    body.focus({ preventScroll: true });
+    body.setSelectionRange(start + marker.length, start + marker.length);
+    body.dispatchEvent(new Event("input", { bubbles: true }));
+    scheduleFormatToolbar();
+    return;
+  }
+
   const selected = value.slice(start, end);
 
   if (kind === "link") {
@@ -1230,7 +1312,6 @@ function applyFormat(kind) {
     return;
   }
 
-  const markers = { bold: "**", italic: "*", strike: "~~", code: "`" };
   const marker = markers[kind];
   if (!marker) return;
 
@@ -2240,6 +2321,11 @@ function bindEvents() {
       switchEditorTab(tabButton.dataset.editorTab);
       return;
     }
+    const formatButton = event.target.closest("[data-format]");
+    if (formatButton) {
+      applyFormat(formatButton.dataset.format, { insertAtCursor: true });
+      return;
+    }
     const actionButton = event.target.closest("[data-action]");
     if (!actionButton) return;
     const action = actionButton.dataset.action;
@@ -2271,6 +2357,15 @@ function bindEvents() {
       renderEditor({ focus: `item:${editor.draft.items.length - 1}` });
     }
   });
+
+  const keepAccessorySelection = (event) => {
+    if (event.target.closest?.(".editor-accessory [data-format]")) event.preventDefault();
+  };
+  dom.editorRoot.addEventListener("pointerdown", keepAccessorySelection);
+  dom.editorRoot.addEventListener("mousedown", keepAccessorySelection);
+  const queueAccessorySync = () => setTimeout(syncEditorAccessory, 0);
+  dom.editorRoot.addEventListener("focusin", queueAccessorySync);
+  dom.editorRoot.addEventListener("focusout", queueAccessorySync);
 
   dom.editorRoot.addEventListener("input", (event) => {
     if (!editor) return;
@@ -2367,6 +2462,12 @@ function bindEvents() {
   window.addEventListener("resize", () => {
     if (dom.formatToolbar && !dom.formatToolbar.hidden) scheduleFormatToolbar();
   });
+  syncKeyboardInset();
+  window.addEventListener("resize", syncKeyboardInset);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncKeyboardInset);
+    window.visualViewport.addEventListener("scroll", syncKeyboardInset);
+  }
   window.addEventListener(
     "scroll",
     () => {
