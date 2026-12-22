@@ -14,7 +14,8 @@ It works as a website, an iOS Home Screen app, a macOS Safari "Add to Dock" app,
 - **Personal** and **Work** notes, shown as a card grid or a compact list. The icon toggle in the
   header switches layouts; the selected icon sits on a white circle.
 - **Tasks** live in their own tab, not a separate page. A task is either a single checkbox row or a
-  checklist with a progress ring; tapping the ring collapses or expands the checklist.
+  checklist with a progress ring; tapping the ring collapses or expands the checklist. Checklist
+  items are bare circles with open text fields; checked items dim and gain a strikethrough.
 - Tap the **+** button to add a note or task. Edits save as you type. The trash button deletes.
 - **Markdown formatting and links** in note bodies and task context. Select text in the editor to
   show a compact formatting toolbar (bold, italic, strikethrough, inline code, link).
